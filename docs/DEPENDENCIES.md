@@ -38,7 +38,7 @@ The declared versions are in `package.json`. The installed versions are what `pa
 
 ## Lockfile warning
 
-`package-lock.json` and `package.json` disagree. `next` is declared at `15.5.29` but the lock records `14.2.5`. `firebase` is declared as `13.3.0`, locked at `12.18.0`. `zod`, `jose`, and both MCP packages are declared but absent from the lock. A `bun.lock` also exists.
+`package-lock.json` and `package.json` disagree. `next` is declared at `15.5.29` but the lock records `14.2.5`. `firebase` is declared as `13.3.0`, locked at `12.18.0`. `zod`, `jose`, and both MCP packages are declared but absent from the lock.
 
 Consequences:
 

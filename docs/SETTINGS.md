@@ -41,6 +41,8 @@ Managed by `src/lib/appearance.ts` and `src/lib/appearanceContext.tsx`. Storage 
 
 When you pick a glass style, the preset also changes glass blur, opacity, and dim to that preset's defaults. After that, the sliders override the preset.
 
+The `liquid` style also shows a live GPU glass preview under the preset grid. It is not a saved setting: it reads the current background image and the Glass Blur slider, and it is hidden in Performance Mode.
+
 Custom background: a URL goes in `customBgImage`. An uploaded file is compressed and stored in IndexedDB under database `thumbfeed_media_db`, store `backgrounds`, and the setting holds the sentinel `idb://custom-bg`.
 
 Changes save through a short debounce. A reset restores `DEFAULT_APPEARANCE`.

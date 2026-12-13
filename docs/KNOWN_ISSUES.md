@@ -19,7 +19,7 @@ Severity: High (data loss or security), Medium (broken behavior), Low (minor).
 ## KI-02 Lockfile does not match package.json
 
 - Severity: High
-- Description: `next` is declared at `15.5.29` but locked at `14.2.5`. `firebase` is declared `13.3.0`, locked `12.18.0`. `zod`, `jose`, `@modelcontextprotocol/sdk`, and `@modelcontextprotocol/ext-apps` are declared but absent from the lock. A `bun.lock` also exists.
+- Description: `next` is declared at `15.5.29` but locked at `14.2.5`. `firebase` is declared `13.3.0`, locked `12.18.0`. `zod`, `jose`, `@modelcontextprotocol/sdk`, and `@modelcontextprotocol/ext-apps` are declared but absent from the lock.
 - Afected: installs and builds are not reproducible.
 - Evidence: `package.json` versus `package-lock.json`.
 - Status: open.

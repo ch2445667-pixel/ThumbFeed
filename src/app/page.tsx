@@ -847,7 +847,7 @@ export default function HomePage() {
   }, [signIn]);
 
   return (
-    <div className="min-h-screen bg-transparent text-white flex select-none overflow-x-clip md:p-2.5">
+    <div className="min-h-screen md:h-screen md:overflow-hidden bg-transparent text-white flex select-none overflow-x-clip md:p-2.5">
 
       {/* Sleek Sidebar */}
       <AppSidebar
@@ -966,7 +966,7 @@ export default function HomePage() {
         <main
           ref={mainScrollRef}
           onAnimationEnd={() => setIsWorkspaceRevealing(false)}
-          className={`relative z-[1] isolate flex-1 md:min-h-0 md:overflow-y-auto px-4 sm:px-6 lg:px-8 py-5 ${
+          className={`feed-scroll relative z-[1] isolate flex-1 md:min-h-0 md:overflow-y-auto px-4 sm:px-6 lg:px-8 py-5 ${
             isWorkspaceRevealing ? 'tf-workspace-reveal' : ''
           }`}
         >

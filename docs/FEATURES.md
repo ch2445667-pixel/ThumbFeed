@@ -94,6 +94,8 @@ Status: Active. Detail: [SETTINGS.md](SETTINGS.md).
 
 Sub-features: glass style presets (liquid, clear, frosted, smoked, prism), glass blur, glass opacity, top glow, button glow, background blur, background dim, 9 wallpaper presets, custom image URL or file (stored in IndexedDB), performance mode, reset.
 
+When `liquid` is selected, the settings show a live GPU preview of real liquid glass (`LiquidGlassPreview.tsx`). It refracts the current background image, or `/assets/liquid-glass/clarity.png` when no custom image is set. The Glass Blur slider controls its frost. Performance Mode hides the preview because it needs WebGL 2.
+
 Logged-out users can use it. It is stored in the browser only.
 
 ## F-08 Profile and account

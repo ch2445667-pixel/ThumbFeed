@@ -48,7 +48,7 @@ Purpose: masonry columns, windowing, scroll restore, infinite scroll.
 
 Inputs: items, columns, render function, loader state, scroll key.
 
-Behavior: measures container width, computes column count, restores scroll from `sessionStorage` under a prefix constant.
+Behavior: measures container width, computes column count, restores scroll from `sessionStorage` under a prefix constant. Scroll tracking caches the container offset and updates the render window in 120 px steps, so a scroll frame does no layout read and no storage write.
 
 Risk: it renders every tile. A slow child makes the whole wall feel slow.
 

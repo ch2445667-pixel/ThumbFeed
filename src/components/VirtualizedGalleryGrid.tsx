@@ -124,26 +124,40 @@ export const VirtualizedGalleryGrid: React.FC<VirtualizedGalleryGridProps> = Rea
     };
   }, []);
 
-  // Measure container width and active scroll container / window scroll smoothly
+  // Measure the container, and track the scroll offset without touching layout.
+  //
+  // Scroll jitter fix:
+  // 1. The container offset is cached. Reading getBoundingClientRect() on every
+  //    scroll frame forced a synchronous layout of the very tall grid.
+  // 2. The rendered window only updates in 120px steps, so a smooth scroll no
+  //    longer re-renders the whole grid on every pixel.
+  // 3. sessionStorage is written after the scroll stops, not on every frame.
   useLayoutEffect(() => {
     const el = containerRef.current;
     if (!el || typeof window === 'undefined') return;
 
     let rafId: number | null = null;
+    let persistTimer: number | null = null;
     let boundScrollParent: HTMLElement | null = resolveActiveScrollParent(el);
+    let containerOffsetTop = 0;
 
     const readScrollY = (sp: HTMLElement | null) =>
       sp ? sp.scrollTop : (window.scrollY || window.pageYOffset || 0);
 
+    const quantize = (value: number) => Math.round(value / 120) * 120;
+
+    // Full measurement. Runs on mount, resize and resize observer events only.
     const measure = () => {
       rafId = null;
       const sp = boundScrollParent;
-      const rect = el.getBoundingClientRect();
-      const parentTop = sp ? sp.getBoundingClientRect().top : 0;
-      const relOffset = rect.top - parentTop;
       const containerWidth = el.clientWidth;
       const viewportWidth = window.innerWidth;
       const viewportHeight = sp ? sp.clientHeight : window.innerHeight;
+      containerOffsetTop =
+        el.getBoundingClientRect().top -
+        (sp ? sp.getBoundingClientRect().top : 0) +
+        readScrollY(sp);
+      const relOffset = quantize(containerOffsetTop - readScrollY(sp));
 
       setMetrics((prev) => {
         const nextWidth = containerWidth > 0 ? containerWidth : prev.containerWidth;
@@ -151,7 +165,7 @@ export const VirtualizedGalleryGrid: React.FC<VirtualizedGalleryGridProps> = Rea
           prev.containerWidth === nextWidth &&
           prev.viewportWidth === viewportWidth &&
           prev.viewportHeight === viewportHeight &&
-          Math.abs(prev.relOffset - relOffset) < 4
+          prev.relOffset === relOffset
         ) {
           return prev;
         }
@@ -164,13 +178,39 @@ export const VirtualizedGalleryGrid: React.FC<VirtualizedGalleryGridProps> = Rea
       rafId = window.requestAnimationFrame(measure);
     };
 
+    // Cheap scroll update. No geometry reads, no layout writes.
+    const applyScrollOffset = () => {
+      rafId = null;
+      const relOffset = quantize(containerOffsetTop - readScrollY(boundScrollParent));
+      setMetrics((prev) =>
+        prev.relOffset === relOffset ? prev : { ...prev, relOffset }
+      );
+    };
+
+    const scheduleScrollOffset = () => {
+      if (rafId !== null) return;
+      rafId = window.requestAnimationFrame(applyScrollOffset);
+    };
+
+    const persistScroll = () => {
+      persistTimer = null;
+      const saved = memoryScrollPositions.get(latestKeyRef.current);
+      if (typeof saved !== 'number') return;
+      try {
+        sessionStorage.setItem(
+          `${SCROLL_STORAGE_PREFIX}${latestKeyRef.current}`,
+          String(Math.round(saved))
+        );
+      } catch {}
+    };
+
     const onScroll = () => {
       const y = readScrollY(boundScrollParent);
       memoryScrollPositions.set(latestKeyRef.current, y);
-      try {
-        sessionStorage.setItem(`${SCROLL_STORAGE_PREFIX}${latestKeyRef.current}`, String(Math.round(y)));
-      } catch {}
-      scheduleMeasure();
+      if (persistTimer === null) {
+        persistTimer = window.setTimeout(persistScroll, 220);
+      }
+      scheduleScrollOffset();
     };
 
     const bindScrollListener = (sp: HTMLElement | null) => {
@@ -208,6 +248,10 @@ export const VirtualizedGalleryGrid: React.FC<VirtualizedGalleryGridProps> = Rea
 
     return () => {
       if (rafId !== null) window.cancelAnimationFrame(rafId);
+      if (persistTimer !== null) {
+        window.clearTimeout(persistTimer);
+        persistScroll();
+      }
       ro?.disconnect();
       unbindScrollListener(boundScrollParent);
       window.removeEventListener('resize', onResize);
@@ -279,9 +323,10 @@ export const VirtualizedGalleryGrid: React.FC<VirtualizedGalleryGridProps> = Rea
     const relBottom = Math.max(0, metrics.viewportHeight - metrics.relOffset);
     const firstVisible = Math.floor(relTop / rowPitch);
     const lastVisible = Math.floor(relBottom / rowPitch);
+    // Two rows of overscan keep tiles ready while the offset is quantized.
     return {
-      startRow: Math.max(0, firstVisible - 1),
-      endRow: Math.min(totalRows - 1, lastVisible + 1),
+      startRow: Math.max(0, firstVisible - 2),
+      endRow: Math.min(totalRows - 1, lastVisible + 2),
     };
   }, [isMeasured, totalRows, metrics.relOffset, metrics.viewportHeight, rowPitch]);
 

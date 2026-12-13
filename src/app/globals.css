@@ -201,7 +201,10 @@ body {
   color: var(--ink);
   background: var(--canvas);
   font-weight: 400;
-  overflow-x: hidden;
+  /* clip, not hidden: hidden turns the body into a second scroll container,
+     so the wheel can scroll the page and an inner panel at the same time. */
+  overflow-x: clip;
+  overscroll-behavior-y: none;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   -webkit-overflow-scrolling: touch;
@@ -488,28 +491,39 @@ html {
   }
 }
 
+/* One visible, quiet scrollbar for every scroll area. */
 ::-webkit-scrollbar {
-  width: 7px;
-  height: 7px;
+  width: 8px;
+  height: 8px;
 }
 ::-webkit-scrollbar-track {
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.15);
+  background: rgba(255, 255, 255, 0.18);
   border-radius: 9999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(255, 255, 255, 0.3);
+  background: rgba(255, 255, 255, 0.34);
+}
+
+/* Every scroll area keeps its own input. The wheel or swipe never chains into
+   the page behind it, and the scrollbar never changes the content width. */
+.feed-scroll,
+.categories-scroll,
+[data-scroll-area] {
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  -webkit-overflow-scrolling: touch;
 }
 
 .categories-scroll {
   scrollbar-width: thin;
-  scrollbar-color: transparent transparent;
+  scrollbar-color: rgba(255, 255, 255, 0.22) transparent;
   transition: scrollbar-color 0.2s ease-in-out;
 }
 .categories-scroll:hover {
-  scrollbar-color: rgba(255, 255, 255, 0.25) transparent;
+  scrollbar-color: rgba(255, 255, 255, 0.32) transparent;
 }
 .categories-scroll::-webkit-scrollbar {
   width: 4px;
@@ -518,12 +532,12 @@ html {
   background: transparent;
 }
 .categories-scroll::-webkit-scrollbar-thumb {
-  background: transparent;
+  background: rgba(255, 255, 255, 0.18);
   border-radius: 9999px;
   transition: background 0.2s ease;
 }
 .categories-scroll:hover::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.25);
+  background: rgba(255, 255, 255, 0.3);
 }
 .categories-scroll::-webkit-scrollbar-thumb:hover {
   background: rgba(255, 255, 255, 0.45);

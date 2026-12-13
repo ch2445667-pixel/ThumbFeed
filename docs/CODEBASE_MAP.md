@@ -24,7 +24,7 @@ Paths are from the repository root. Line counts are approximate and change often
 | `firebase-applet-config.json` | Public Firebase config | Public by design |
 | `metadata.json` | App metadata | Build or host metadata |
 | `.dockerignore`, `.gcloudignore` | Container and Cloud Run ignore lists | Hints at deploy targets |
-| `package.json`, `package-lock.json`, `bun.lock` | Dependencies | Two lockfiles exist |
+| `package.json`, `package-lock.json` | Dependencies | npm lockfile |
 
 ## `src/app` (pages and API)
 

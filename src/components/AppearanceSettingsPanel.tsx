@@ -19,6 +19,7 @@ import {
   type GlassStyleId,
 } from '../lib/appearance';
 import { sanitizeSafeImageSrc } from '../lib/urlSafety';
+import { LiquidGlassPreview, LIQUID_GLASS_DEMO_SRC } from './LiquidGlassPreview';
 
 interface GlassAppearanceControlsProps {
   isActive?: boolean;
@@ -212,6 +213,24 @@ export const GlassAppearanceControls: React.FC<GlassAppearanceControlsProps> = (
             );
           })}
         </div>
+
+        {/* Real GPU liquid glass preview for the Liquid style */}
+        {settings.style === 'liquid' && (
+          <div className="pt-1.5">
+            {settings.performanceMode ? (
+              <p className="text-[10.5px] leading-snug text-white/55 rounded-[12px] border border-white/[0.10] bg-white/[0.035] px-3 py-2.5">
+                Real liquid glass uses the GPU. Turn off Performance Mode to see it.
+              </p>
+            ) : (
+              <LiquidGlassPreview
+                src={resolvedBgUrl || LIQUID_GLASS_DEMO_SRC}
+                heading="Clarity"
+                caption="Real refraction and dispersion"
+                blur={Math.min(24, Math.round(settings.glassBlur / 2))}
+              />
+            )}
+          </div>
+        )}
       </section>
 
       {/* SECTION 2: BLUR & TRANSLUCENCY SLIDERS */}

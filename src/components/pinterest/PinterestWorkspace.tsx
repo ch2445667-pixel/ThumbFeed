@@ -292,7 +292,7 @@ export const PinterestWorkspace: React.FC<PinterestWorkspaceProps> = ({
         onToggleSelectionMode={handleToggleSelectionMode}
       />
 
-      <main className="relative z-[1] isolate flex-1 md:min-h-0 md:overflow-y-auto px-4 sm:px-6 lg:px-8 py-5">
+      <main className="feed-scroll relative z-[1] isolate flex-1 md:min-h-0 md:overflow-y-auto px-4 sm:px-6 lg:px-8 py-5">
         {/* Status / OAuth Success Banner */}
         {statusNotice && (
           <div className="mb-4 px-3.5 py-2.5 rounded-[14px] glass-card border-emerald-500/25 bg-emerald-500/10 text-xs text-emerald-200 flex items-center justify-between gap-2">

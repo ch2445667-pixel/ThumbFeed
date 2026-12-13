@@ -9,6 +9,8 @@ No performance measurements exist in the repository. Everything below describes 
 | Area | What the code does | File |
 | --- | --- | --- |
 | Grid rendering | Virtualized masonry, only visible tiles mount | `VirtualizedGalleryGrid.tsx` |
+| Scroll pipeline | Container offset cached; window updates in 120 px / 200 px steps; no layout read and no `sessionStorage` write per frame | `VirtualizedGalleryGrid.tsx`, `pinterest/PinterestGallery.tsx` |
+| Scroll containers | One scroll area per section (`feed-scroll`), `overscroll-behavior: contain`, stable scrollbar gutter | `globals.css`, `page.tsx`, `pinterest/PinterestWorkspace.tsx` |
 | Image size | 400 px WebP variant for the wall; full image only in the modal | `thumbnailUploadService.ts`, `ThumbnailCard.tsx` |
 | Layout stability | Tiles reserve `width` and `height` before load, fewer layout shifts | `ThumbnailCard.tsx`, types |
 | Paging | 36 items per page, cursor based | `api/gallery/route.ts`, `useGallery.ts` |

@@ -103,7 +103,9 @@ Both palettes exist. The app runs in dark. `src/lib/theme.ts` can toggle the `da
 
 The appearance settings write CSS variables at runtime through `appearanceContext.tsx` (`src/lib/appearance.ts` builds the values). Five glass presets: `liquid`, `clear`, `frosted`, `smoked`, `prism`. Nine wallpapers: `electric-wave`, `ember-void`, `ocean-bokeh`, `emerald-mist`, `nordic-dusk`, `crimson-velvet`, `silver-studio`, `midnight-indigo`, `pure-obsidian`.
 
-Performance mode reduces blur and heavy effects.
+The `liquid` preset also has a real GPU preview in the settings: `LiquidGlassPreview.tsx` mounts the `<liquid-glass>` custom element from `public/vendor/liquid-glass.js` (vendored, no external hosts). That element renders true refraction, dispersion and a specular rim over the image it is given. The regular UI surfaces stay CSS glass; the element draws its own image, so it is used for the settings preview only.
+
+Performance mode reduces blur and heavy effects, and it hides the GPU preview.
 
 ## Responsive breakpoints
 

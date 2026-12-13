@@ -518,29 +518,39 @@ export const PinterestGallery: React.FC<PinterestGalleryProps> = React.memo(({
 
     let rafId: number | null = null;
     let boundScrollParent = resolveScrollParent(el);
+    // Cached container offset. A getBoundingClientRect() read on every scroll
+    // frame forces layout on the whole masonry stage and makes scrolling jitter.
+    let containerOffsetTop = 0;
 
+    const readScrollTop = (sp: HTMLElement | null) =>
+      sp ? sp.scrollTop : window.scrollY || 0;
+
+    const quantize = (value: number) => Math.round(value / 200) * 200;
+
+    // Full measurement. Runs on mount, resize and resize observer events only.
     const measure = () => {
       rafId = null;
       const sp = boundScrollParent;
-      const rect = el.getBoundingClientRect();
-      const spRectTop = sp ? sp.getBoundingClientRect().top : 0;
-      const scrollTop = sp ? sp.scrollTop : window.scrollY || 0;
-      const relOffset = rect.top - spRectTop;
+      const measuredWidth = el.clientWidth;
+      if (measuredWidth > 0) {
+        lastMeasuredContainerWidth = measuredWidth;
+      }
+      const viewportWidth = window.innerWidth;
+      const viewportHeight = sp ? sp.clientHeight : window.innerHeight;
+      const scrollTop = readScrollTop(sp);
+      containerOffsetTop =
+        el.getBoundingClientRect().top -
+        (sp ? sp.getBoundingClientRect().top : 0) +
+        scrollTop;
+      const relOffset = quantize(containerOffsetTop - scrollTop);
 
       setMetrics((prev) => {
-        const measuredWidth = el.clientWidth;
-        if (measuredWidth > 0) {
-          lastMeasuredContainerWidth = measuredWidth;
-        }
         const nextWidth = measuredWidth > 0 ? measuredWidth : prev.containerWidth;
-        const viewportWidth = window.innerWidth;
-        const viewportHeight = sp ? sp.clientHeight : window.innerHeight;
         if (
           prev.containerWidth === nextWidth &&
           prev.viewportWidth === viewportWidth &&
           prev.viewportHeight === viewportHeight &&
-          Math.abs(prev.scrollTop - scrollTop) < 4 &&
-          Math.abs(prev.containerOffsetTop - relOffset) < 6
+          prev.containerOffsetTop === relOffset
         ) {
           return prev;
         }
@@ -559,23 +569,35 @@ export const PinterestGallery: React.FC<PinterestGalleryProps> = React.memo(({
       rafId = window.requestAnimationFrame(measure);
     };
 
+    // Scroll path: no geometry reads, only a quantized offset update.
+    const onScroll = () => {
+      const relOffset = quantize(containerOffsetTop - readScrollTop(boundScrollParent));
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+      rafId = window.requestAnimationFrame(() => {
+        rafId = null;
+        setMetrics((prev) =>
+          prev.containerOffsetTop === relOffset ? prev : { ...prev, containerOffsetTop: relOffset }
+        );
+      });
+    };
+
     const onResize = () => {
       const nextSp = resolveScrollParent(el);
       if (nextSp !== boundScrollParent) {
-        if (boundScrollParent) boundScrollParent.removeEventListener('scroll', schedule);
-        else window.removeEventListener('scroll', schedule);
+        if (boundScrollParent) boundScrollParent.removeEventListener('scroll', onScroll);
+        else window.removeEventListener('scroll', onScroll);
         boundScrollParent = nextSp;
-        if (boundScrollParent) boundScrollParent.addEventListener('scroll', schedule, { passive: true });
-        else window.addEventListener('scroll', schedule, { passive: true });
+        if (boundScrollParent) boundScrollParent.addEventListener('scroll', onScroll, { passive: true });
+        else window.addEventListener('scroll', onScroll, { passive: true });
       }
       schedule();
     };
 
     measure();
     if (boundScrollParent) {
-      boundScrollParent.addEventListener('scroll', schedule, { passive: true });
+      boundScrollParent.addEventListener('scroll', onScroll, { passive: true });
     } else {
-      window.addEventListener('scroll', schedule, { passive: true });
+      window.addEventListener('scroll', onScroll, { passive: true });
     }
 
     const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(schedule) : null;
@@ -585,8 +607,8 @@ export const PinterestGallery: React.FC<PinterestGalleryProps> = React.memo(({
     return () => {
       if (rafId !== null) window.cancelAnimationFrame(rafId);
       ro?.disconnect();
-      if (boundScrollParent) boundScrollParent.removeEventListener('scroll', schedule);
-      else window.removeEventListener('scroll', schedule);
+      if (boundScrollParent) boundScrollParent.removeEventListener('scroll', onScroll);
+      else window.removeEventListener('scroll', onScroll);
       window.removeEventListener('resize', onResize);
     };
   }, [scrollRestoreKey]);
@@ -665,8 +687,9 @@ export const PinterestGallery: React.FC<PinterestGalleryProps> = React.memo(({
 
   const visiblePlaced = useMemo(() => {
     if (!isMeasured) return [];
-    const relTop = Math.max(0, -metrics.containerOffsetTop) - 120;
-    const relBottom = Math.max(0, metrics.viewportHeight - metrics.containerOffsetTop) + 180;
+    // 300px overscan keeps pins mounted while the tracked offset is quantized.
+    const relTop = Math.max(0, -metrics.containerOffsetTop) - 300;
+    const relBottom = Math.max(0, metrics.viewportHeight - metrics.containerOffsetTop) + 300;
     return layoutGeometry.placed.filter(
       (item) => item.y + item.h >= relTop && item.y <= relBottom
     );

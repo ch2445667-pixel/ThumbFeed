@@ -555,7 +555,7 @@ export default function HomePage() {
 
     const estimatedCardWidth = Math.max(
       220,
-      Math.round((window.innerWidth - (isSidebarCollapsed ? 96 : 246)) / Math.max(1, columns))
+      Math.round((window.innerWidth - (isSidebarCollapsed ? 88 : 246)) / Math.max(1, columns))
     );
     const dpr = Math.min(2, Math.max(1, window.devicePixelRatio || 1));
 
@@ -897,7 +897,7 @@ export default function HomePage() {
       {/* Floating Right Main Workspace Glass Pane */}
       <div
         className={`flex-1 flex flex-col min-w-0 transition-all duration-200 md:h-[calc(100vh-20px)] md:rounded-[20px] md:glass-workspace md:overflow-hidden overflow-x-clip ${
-          isSidebarCollapsed ? 'md:ml-[78px]' : 'md:ml-[226px]'
+          isSidebarCollapsed ? 'md:ml-[70px]' : 'md:ml-[226px]'
         }`}
       >
         {activeSection === 'pinterest' ? (

@@ -370,20 +370,24 @@ export const AppSidebar: React.FC<AppSidebarProps> = React.memo(({
       <aside
         className={`fixed top-0 left-0 bottom-0 md:top-2.5 md:left-2.5 md:bottom-2.5 md:rounded-[20px] z-50 md:z-40 flex flex-col glass-sidebar transition-all duration-200 select-none overflow-hidden ${
           isMobileOpen ? 'translate-x-0' : '-translate-x-full md:translate-x-0'
-        } ${isCollapsed ? 'md:w-[68px]' : 'md:w-[216px]'} w-[228px]`}
+        } ${isCollapsed ? 'md:w-[60px]' : 'md:w-[216px]'} w-[228px]`}
       >
         {/* Top Header / Brand Mark */}
-        <div className="h-14 shrink-0 flex items-center justify-between px-3 border-b border-white/[0.10]">
+        <div
+          className={`h-14 shrink-0 flex items-center border-b border-white/[0.10] ${
+            isCollapsed ? 'justify-center px-0' : 'justify-between px-3'
+          }`}
+        >
           {isCollapsed ? (
             /* When collapsed, clicking the logo expands the sidebar */
             <button
               type="button"
               onClick={onToggleCollapse}
               aria-label="Expand sidebar"
-              className="w-full h-10 flex items-center justify-center p-1.5 overflow-visible rounded-lg hover:bg-white/[0.06] transition-colors group"
-              title="Click to expand sidebar"
+              className="group w-10 h-10 flex items-center justify-center rounded-[12px] hover:bg-white/[0.08] transition-colors cursor-pointer"
+              title="Expand sidebar"
             >
-              <AppLogo className="w-[22px] h-[22px] group-hover:scale-105 transition-transform" />
+              <AppLogo className="w-5 h-5 group-hover:scale-105 transition-transform" />
             </button>
           ) : (
             <>
@@ -408,7 +412,11 @@ export const AppSidebar: React.FC<AppSidebarProps> = React.memo(({
         </div>
 
         {/* Main Content Area */}
-        <div className="flex-1 min-h-0 flex flex-col px-2 py-2.5 gap-2.5 overflow-hidden">
+        <div
+          className={`flex-1 min-h-0 flex flex-col gap-2.5 overflow-hidden ${
+            isCollapsed ? 'px-2 py-3' : 'px-2 py-2.5'
+          }`}
+        >
           
           {/* Top Intact Sections (Thumbnail, Boards) */}
           <div className="shrink-0 space-y-2.5">
@@ -423,15 +431,22 @@ export const AppSidebar: React.FC<AppSidebarProps> = React.memo(({
                   if (onSelectBoard) onSelectBoard(null);
                   if (onCloseMobile) onCloseMobile();
                 }}
-                className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-[12px] text-[11.5px] font-medium transition-all border ${
+                className={`flex items-center gap-2 rounded-[12px] text-[11.5px] font-medium transition-all border cursor-pointer ${
+                  isCollapsed
+                    ? 'w-10 h-10 mx-auto justify-center p-0'
+                    : 'w-full justify-between px-2.5 py-1.5'
+                } ${
                   activeSection === 'thumbnail' && selectedNiche === 'All' && !selectedBoardId
                     ? 'glass-active text-white'
-                    : 'border-transparent text-white/70 hover:text-white hover:bg-white/[0.08]'
-                } ${isCollapsed ? 'justify-center' : ''}`}
+                    : isCollapsed
+                      ? 'border-transparent text-white/70 hover:text-white hover:bg-white/[0.08]'
+                      : 'border-transparent text-white/70 hover:text-white hover:bg-white/[0.08]'
+                }`}
                 title="Thumbnail"
+                aria-label="Thumbnail"
               >
                 {isCollapsed ? (
-                  <Compass className="w-3.5 h-3.5 shrink-0 text-white/80" />
+                  <Compass className="w-4 h-4 shrink-0" />
                 ) : (
                   <>
                     <span className="truncate flex-1 text-left">Thumbnail</span>
@@ -456,17 +471,22 @@ export const AppSidebar: React.FC<AppSidebarProps> = React.memo(({
                       if (!isCollapsed) setIsPinterestExpanded(true);
                       if (onCloseMobile) onCloseMobile();
                     }}
-                    className={`flex-1 flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-[12px] text-[11.5px] font-medium transition-all border ${
+                    className={`flex items-center gap-2 rounded-[12px] text-[11.5px] font-medium transition-all border cursor-pointer ${
+                      isCollapsed
+                        ? 'w-10 h-10 mx-auto justify-center p-0'
+                        : 'flex-1 justify-between px-2.5 py-1.5'
+                    } ${
                       activeSection === 'pinterest' && activePinterestBoardId === 'all'
                         ? 'glass-active text-white'
                         : activeSection === 'pinterest'
                           ? 'border-white/10 bg-white/[0.05] text-white'
                           : 'border-transparent text-white/70 hover:text-white hover:bg-white/[0.08]'
-                    } ${isCollapsed ? 'justify-center' : ''}`}
+                    }`}
                     title="Pinterest"
+                    aria-label="Pinterest"
                   >
                     {isCollapsed ? (
-                      <Bookmark className="w-3.5 h-3.5 shrink-0 text-white/80" />
+                      <Bookmark className="w-4 h-4 shrink-0" />
                     ) : (
                       <>
                         <span className="truncate flex-1 text-left">Pinterest</span>
@@ -728,8 +748,10 @@ export const AppSidebar: React.FC<AppSidebarProps> = React.memo(({
 
             return (
               <div
-                className={`flex items-center gap-2 px-1.5 py-1 rounded-[12px] hover:bg-white/[0.07] transition-colors ${
-                  isCollapsed ? 'flex-col justify-center gap-1.5 px-0' : ''
+                className={`flex rounded-[12px] transition-colors ${
+                  isCollapsed
+                    ? 'flex-col items-center justify-center gap-1.5 py-0.5'
+                    : 'items-center gap-2 px-1.5 py-1 hover:bg-white/[0.07]'
                 }`}
               >
                 <button
@@ -775,7 +797,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = React.memo(({
                   type="button"
                   data-testid="sidebar-settings-btn"
                   onClick={() => handleOpenSettings('glass')}
-                  className={`p-1.5 rounded-[8px] transition-colors cursor-pointer shrink-0 ${
+                  className={`w-8 h-8 flex items-center justify-center rounded-[10px] transition-colors cursor-pointer shrink-0 ${
                     isSettingsOpen
                       ? 'glass-active text-white'
                       : 'text-white/60 hover:text-white hover:bg-white/[0.10]'
@@ -783,7 +805,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = React.memo(({
                   title="Settings"
                   aria-label="Settings"
                 >
-                  <Settings className="w-3.5 h-3.5" />
+                  <Settings className="w-4 h-4" />
                 </button>
               </div>
             );
@@ -796,11 +818,11 @@ export const AppSidebar: React.FC<AppSidebarProps> = React.memo(({
                 disabled={signingIn}
                 aria-label="Sign in with Google"
                 title="Sign in with Google"
-                className={`w-full flex items-center justify-center gap-1.5 h-9 px-3 rounded-[12px] glass-control text-[11.5px] font-medium text-white transition-all cursor-pointer disabled:opacity-50 ${
-                  isCollapsed ? 'px-0' : ''
+                className={`flex items-center justify-center gap-1.5 rounded-[12px] glass-control text-[11.5px] font-medium text-white transition-all cursor-pointer disabled:opacity-50 ${
+                  isCollapsed ? 'w-10 h-10 mx-auto px-0' : 'w-full h-9 px-3'
                 }`}
               >
-                <LogIn className="w-3.5 h-3.5 shrink-0 text-white/85" />
+                <LogIn className={`shrink-0 text-white/85 ${isCollapsed ? 'w-4 h-4' : 'w-3.5 h-3.5'}`} />
                 {!isCollapsed && <span className="truncate">{signingIn ? 'Signing in...' : 'Sign in with Google'}</span>}
               </button>
               {authError && !isCollapsed && (

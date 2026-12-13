@@ -4,6 +4,15 @@ This file records meaningful changes. It was rebuilt from Git history on 2026-12
 
 Category order inside an entry: Added, Changed, Fixed, Removed, Deprecated, Performance, Design, Technical.
 
+## [2026-12-13] Compact collapsed sidebar
+
+### Design
+
+- The collapsed sidebar is now a clean 60 px icon rail. Each item is a 40 px square button, centered, with its icon only. The old rail showed small labels and uneven padding.
+- The rail header centers the logo. A click on the logo expands the sidebar.
+- The rail footer stacks the avatar and the settings button, both centered. The settings button is now 32 px square in both states.
+- The workspace starts 8 px further left in the collapsed state (`md:ml-[70px]`), so the rail and the feed keep the same gap. Files: `src/components/AppSidebar.tsx`, `src/app/page.tsx`.
+
 ## [2026-12-13] OAuth consent accepts long connector state
 
 ### Fixed

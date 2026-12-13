@@ -4,6 +4,13 @@ This file records meaningful changes. It was rebuilt from Git history on 2026-12
 
 Category order inside an entry: Added, Changed, Fixed, Removed, Deprecated, Performance, Design, Technical.
 
+## [2026-12-13] OAuth consent accepts long connector state
+
+### Fixed
+
+- The OAuth consent page failed with "Too big: expected string to have <=1024 characters" for Gemini and other Google connectors. Their `state` value is much longer than 1024 characters. `state` now allows 8192 characters, `scope` 4000, and `redirect_uri` 4096. File: `src/app/api/oauth/authorize/decision/route.ts`.
+- A rejected consent payload now names the field and logs an audit entry (`mcp_oauth_decision_invalid`) instead of returning a bare validation message.
+
 ## [2026-12-13] Smooth scrolling and repository clean-up
 
 ### Changed

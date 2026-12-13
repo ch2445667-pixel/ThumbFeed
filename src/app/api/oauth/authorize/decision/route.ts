@@ -30,15 +30,19 @@ import { checkRateLimit, rateLimitResponse } from '@/lib/rateLimit';
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
+// Limits are generous because AI connectors such as Gemini send an opaque
+// state blob (often a base64 JSON payload) that easily passes 1024 characters.
+// A short limit rejected valid Google consent flows with
+// "Too big: expected string to have <=1024 characters".
 const decisionSchema = z.object({
   decision: z.enum(['approve', 'deny']),
   client_id: z.string().trim().min(1).max(2048),
-  redirect_uri: z.string().trim().min(1).max(2048),
+  redirect_uri: z.string().trim().min(1).max(4096),
   response_type: z.literal('code'),
   code_challenge: z.string().trim().regex(/^[A-Za-z0-9_-]{43,128}$/),
   code_challenge_method: z.literal('S256'),
-  state: z.string().max(1024).optional(),
-  scope: z.string().max(1000).optional(),
+  state: z.string().max(8192).optional(),
+  scope: z.string().max(4000).optional(),
   resource: z.string().max(2048).optional(),
   permissions: z.array(z.enum(MCP_PERMISSION_IDS)).optional(),
 });
@@ -69,8 +73,19 @@ export async function POST(req: NextRequest) {
     const body = await req.json().catch(() => null);
     const parsed = decisionSchema.safeParse(body);
     if (!parsed.success) {
+      const issue = parsed.error.issues[0];
+      const field = issue?.path?.length ? `${issue.path.join('.')}: ` : '';
+      logSecurityEvent('mcp_oauth_decision_invalid', {
+        uid: authResult.user.uid,
+        field: issue?.path?.join('.') || 'unknown',
+        ip: getClientIp(req),
+      });
       return NextResponse.json(
-        { error: parsed.error.issues[0]?.message || 'Invalid authorization decision payload' },
+        {
+          error: `Invalid authorization request: ${field}${
+            issue?.message || 'the payload is not valid.'
+          }`,
+        },
         { status: 400 }
       );
     }

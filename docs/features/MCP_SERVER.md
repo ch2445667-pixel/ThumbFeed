@@ -119,6 +119,7 @@ Caps: 50 manual clients, 100 dynamic clients, 500 codes, 300 grants. Audit log k
 2. Open Settings, MCP tab.
 3. Choose a client preset (ChatGPT, Claude, Freebuff, Cursor, ...) or create an API key.
 4. For OAuth: the client opens `/api/oauth/authorize`, the user sees the consent page, approves permissions.
+   The `state` value is opaque and may be long. Gemini and other Google connectors send a large state blob, so `state` is accepted up to 8192 characters. See `src/app/api/oauth/authorize/decision/route.ts`.
 5. The client calls `/api/mcp` with the token.
 6. Activity tab shows the audit log.
 

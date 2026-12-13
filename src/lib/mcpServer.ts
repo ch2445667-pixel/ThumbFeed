@@ -1120,6 +1120,7 @@ export function createThumbFeedMcpServer(ctx: McpAuthContext): McpServer {
         let resolvedTitle = args.title;
         let resolvedCreator = args.creator;
         let resolvedViews = args.viewsEstimate;
+        let resolvedPublishedTime: string | undefined;
         let resolvedSourceUrl = args.sourceUrl;
         let videoId: string | undefined;
 
@@ -1137,7 +1138,7 @@ export function createThumbFeedMcpServer(ctx: McpAuthContext): McpServer {
           if (!resolvedSourceUrl) {
             resolvedSourceUrl = `https://www.youtube.com/watch?v=${vid}`;
           }
-          if (!resolvedTitle || !resolvedCreator || !resolvedViews) {
+          if (!resolvedTitle || !resolvedCreator || !resolvedViews || !resolvedPublishedTime) {
             try {
               const ytDetails = await fetchYouTubeVideoDetailsBatch([vid]);
               const info = ytDetails[vid];
@@ -1145,6 +1146,7 @@ export function createThumbFeedMcpServer(ctx: McpAuthContext): McpServer {
                 resolvedTitle = resolvedTitle || info.title;
                 resolvedCreator = resolvedCreator || info.creator;
                 resolvedViews = resolvedViews || info.views;
+                resolvedPublishedTime = resolvedPublishedTime || info.publishedTime;
               }
             } catch {}
           }
@@ -1167,6 +1169,7 @@ export function createThumbFeedMcpServer(ctx: McpAuthContext): McpServer {
           tags: args.tags,
           styles: args.styles,
           viewsEstimate: resolvedViews,
+          publishedTime: resolvedPublishedTime,
           ocrText: args.ocrText,
           isFavorite: args.isFavorite,
         });

@@ -52,6 +52,8 @@ export interface ThumbnailItem {
   viewsEstimate?: string;
   subscribersCount?: string;
   publishedTime?: string;
+  ytMetaSource?: 'youtube-api-v3' | 'scrape';
+  ytMetaUpdatedAt?: string;
   source: 'pinterest' | 'youtube' | 'upload' | 'curated' | 'r2-storage';
   createdAt: string;
   updatedAt?: string;

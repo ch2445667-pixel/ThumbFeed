@@ -25,6 +25,7 @@ import {
   FolderCog,
   Layers as LayersIcon,
   Bookmark,
+  Youtube,
 } from 'lucide-react';
 import { useAuth } from '../lib/authContext';
 import { useAppearance } from '../lib/appearanceContext';
@@ -52,6 +53,11 @@ const McpSettingsPanel = dynamic(
 
 const PinterestSettingsPanel = dynamic(
   () => import('./pinterest/PinterestSettingsPanel').then((m) => m.PinterestSettingsPanel),
+  { ssr: false }
+);
+
+const YouTubeSettingsPanel = dynamic(
+  () => import('./YouTubeSettingsPanel').then((m) => m.YouTubeSettingsPanel),
   { ssr: false }
 );
 
@@ -100,6 +106,7 @@ interface AppSidebarProps {
   onUpdatePinterestPreferences?: (patch: { autoSyncEnabled?: boolean; syncInterval?: PinterestSyncInterval }) => Promise<void>;
   onSyncPinterestNow?: () => void;
   openPinterestSettingsNonce?: number;
+  onYouTubeSynced?: () => void;
 }
 
 export const AppSidebar: React.FC<AppSidebarProps> = React.memo(({
@@ -144,6 +151,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = React.memo(({
   onUpdatePinterestPreferences,
   onSyncPinterestNow,
   openPinterestSettingsNonce = 0,
+  onYouTubeSynced,
 }) => {
   const { user, isAdmin, signingIn, signIn, signOut, getIdToken, error: authError } = useAuth();
   const { resetAppearance } = useAppearance();
@@ -152,9 +160,9 @@ export const AppSidebar: React.FC<AppSidebarProps> = React.memo(({
   const [modalCategoryInput, setModalCategoryInput] = useState('');
   const [isPinterestExpanded, setIsPinterestExpanded] = useState(true);
 
-  // Unified Settings Drawer state (combines Liquid Glass + Account/Profile/Legal + AI & MCP + Pinterest)
+  // Unified Settings Drawer state (combines Liquid Glass + Account/Profile/Legal + Pinterest + YouTube + AI & MCP)
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
-  const [settingsTab, setSettingsTab] = useState<'glass' | 'account' | 'mcp' | 'pinterest'>('glass');
+  const [settingsTab, setSettingsTab] = useState<'glass' | 'account' | 'mcp' | 'pinterest' | 'youtube'>('glass');
   const [customName, setCustomName] = useState('');
   const [customPhoto, setCustomPhoto] = useState('');
   const [editNameInput, setEditNameInput] = useState('');
@@ -229,7 +237,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = React.memo(({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isSettingsOpen, isCategoryModalOpen, isDeletingAccount]);
 
-  const handleOpenSettings = (tab: 'glass' | 'account' | 'mcp' | 'pinterest' = 'glass') => {
+  const handleOpenSettings = (tab: 'glass' | 'account' | 'mcp' | 'pinterest' | 'youtube' = 'glass') => {
     setProfileError(null);
     setProfileSavedMessage(null);
     setDeleteError(null);
@@ -850,7 +858,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = React.memo(({
           <div
             onClick={(e) => e.stopPropagation()}
             className={`relative z-10 m-2 sm:m-3 w-[calc(100%-16px)] transition-[max-width] duration-200 ${
-              settingsTab === 'mcp' || settingsTab === 'pinterest' ? 'max-w-[600px]' : 'max-w-[400px]'
+              settingsTab === 'mcp' || settingsTab === 'pinterest' || settingsTab === 'youtube' ? 'max-w-[600px]' : 'max-w-[400px]'
             } h-[calc(100%-16px)] sm:h-[calc(100%-24px)] rounded-[20px] glass-modal flex flex-col overflow-hidden text-white animate-in slide-in-from-top-1 duration-200`}
           >
             {/* Unified Header */}
@@ -884,7 +892,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = React.memo(({
               <div
                 role="tablist"
                 aria-label="Settings sections"
-                className="grid grid-cols-4 gap-1 p-1 rounded-[12px] glass-input"
+                className={`grid ${isAdmin ? 'grid-cols-5' : 'grid-cols-4'} gap-1 p-1 rounded-[12px] glass-input`}
               >
                 <button
                   type="button"
@@ -944,6 +952,23 @@ export const AppSidebar: React.FC<AppSidebarProps> = React.memo(({
                   <Bot className="w-3.5 h-3.5 shrink-0" />
                   <span className="truncate">AI &amp; MCP</span>
                 </button>
+                {isAdmin && (
+                  <button
+                    type="button"
+                    role="tab"
+                    data-testid="settings-tab-youtube"
+                    aria-selected={settingsTab === 'youtube'}
+                    onClick={() => setSettingsTab('youtube')}
+                    className={`flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-[8px] text-[11px] font-medium transition-all cursor-pointer ${
+                      settingsTab === 'youtube'
+                        ? 'glass-active text-white'
+                        : 'text-white/60 hover:text-white'
+                    }`}
+                  >
+                    <Youtube className="w-3.5 h-3.5 shrink-0" />
+                    <span className="truncate">YouTube</span>
+                  </button>
+                )}
               </div>
             </div>
 
@@ -1002,6 +1027,11 @@ export const AppSidebar: React.FC<AppSidebarProps> = React.memo(({
                     onSelectSection?.('pinterest');
                     onOpenPinterestBoardManager?.();
                   }}
+                />
+              ) : settingsTab === 'youtube' && isAdmin ? (
+                <YouTubeSettingsPanel
+                  isActive={isSettingsOpen && settingsTab === 'youtube'}
+                  onSyncComplete={onYouTubeSynced}
                 />
               ) : settingsTab === 'mcp' && user ? (
                 <McpSettingsPanel isActive={isSettingsOpen && settingsTab === 'mcp'} />

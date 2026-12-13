@@ -38,5 +38,6 @@ next-env.d.ts
 
 # local runtime credentials & verification artifacts
 /data/r2-config.json
+/data/youtube/
 /.playwright-cli/
 /AUDIT.md

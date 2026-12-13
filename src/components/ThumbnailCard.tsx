@@ -4,7 +4,7 @@ import React, { useState, useRef, useEffect, useMemo, useSyncExternalStore } fro
 import { Trash2, Bookmark, Check, Plus, Folder, X, ImageOff } from 'lucide-react';
 import { ThumbnailItem, CollectionBoard } from '../lib/types';
 import { getCachedYouTubeDetail, resolveThumbnailDisplayMeta } from '../lib/youtubeMetadataCache';
-import { formatShortViews } from '../lib/formatViews';
+import { formatShortViews, formatPublishedDisplay } from '../lib/formatViews';
 import { getStoredCollections, toggleThumbnailInCollection, saveCollection } from '../lib/storage';
 import { sanitizeSafeImageSrc } from '../lib/urlSafety';
 import {
@@ -35,24 +35,6 @@ function useIsClient(): boolean {
     () => true,
     () => false
   );
-}
-
-function formatTimeAgo(dateStr?: string): string {
-  if (!dateStr) return '';
-  try {
-    const d = new Date(dateStr).getTime();
-    if (isNaN(d)) return '';
-    const diff = (Date.now() - d) / 1000;
-    if (diff < 60) return 'just now';
-    if (diff < 3600) return `${Math.floor(diff / 60)}m ago`;
-    if (diff < 86400) return `${Math.floor(diff / 3600)}h ago`;
-    if (diff < 604800) return `${Math.floor(diff / 86400)}d ago`;
-    if (diff < 2592000) return `${Math.floor(diff / 604800)}w ago`;
-    if (diff < 31536000) return `${Math.floor(diff / 2592000)}mo ago`;
-    return `${Math.floor(diff / 31536000)}y ago`;
-  } catch {
-    return '';
-  }
 }
 
 export const ThumbnailCard = React.memo<ThumbnailCardProps>(({
@@ -221,8 +203,12 @@ export const ThumbnailCard = React.memo<ThumbnailCardProps>(({
   const shortViews = formatShortViews(resolved.views);
   const displayViews = shortViews ? `${shortViews} views` : '';
 
-  const displayTime =
-    resolved.publishedTime || (isClient ? formatTimeAgo(item.createdAt) : '');
+  const publishedDisplay = formatPublishedDisplay(
+    resolved.publishedTime,
+    item.createdAt,
+    { isClient }
+  );
+  const displayTime = publishedDisplay.text;
 
   const metaParts: string[] = [];
   if (displayCreator) metaParts.push(displayCreator);
@@ -492,7 +478,10 @@ export const ThumbnailCard = React.memo<ThumbnailCardProps>(({
           </h4>
 
           {metaLine && (
-            <p className="mt-1 text-[11px] text-white/60 truncate font-normal">
+            <p
+              title={publishedDisplay.tooltip || undefined}
+              className="mt-1 text-[11px] text-white/60 truncate font-normal"
+            >
               {metaLine}
             </p>
           )}

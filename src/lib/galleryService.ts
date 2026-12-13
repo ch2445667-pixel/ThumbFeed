@@ -12,7 +12,8 @@ import {
   R2_APP_DATA,
 } from './r2';
 import { extractItemFingerprint, deduplicateThumbnailItems } from './thumbnailDedupe';
-import { formatShortViews } from './formatViews';
+import { formatShortViews, formatPublishedExactDate } from './formatViews';
+import { isPlaceholderCreator, isPlaceholderTitle } from './youtubeMetadataCache';
 import {
   COLOR_FAMILY_ORDER,
   familyOfHex,
@@ -598,6 +599,105 @@ export async function updateGalleryItemTitle(
   newTitle: string
 ): Promise<ThumbnailItem | null> {
   return updateGalleryItemMetadata(target, { title: newTitle });
+}
+
+export interface YouTubeGalleryMetadataPatch {
+  title?: string;
+  creator?: string;
+  viewsEstimate?: string;
+  publishedTime?: string;
+  ytMetaSource?: 'youtube-api-v3' | 'scrape';
+  ytMetaUpdatedAt?: string;
+}
+
+/**
+ * Atomically applies fetched YouTube Data API v3 metadata updates across
+ * matching YouTube items in a single local + Cloudflare R2 write.
+ * Non-YouTube items remain completely untouched.
+ */
+export async function updateGalleryYouTubeMetadataBatch(
+  patchesById: Map<string, YouTubeGalleryMetadataPatch>
+): Promise<{ updatedCount: number }> {
+  if (!patchesById || patchesById.size === 0) {
+    return { updatedCount: 0 };
+  }
+
+  const current = await getAllGalleryItems(true);
+  const nowIso = new Date().toISOString();
+  let updatedCount = 0;
+
+  const next = current.map((item) => {
+    const patch = patchesById.get(item.id);
+    if (!patch) return item;
+
+    let changed = false;
+    const nextItem: ThumbnailItem = { ...item };
+
+    if (
+      patch.title &&
+      !isPlaceholderTitle(patch.title) &&
+      isPlaceholderTitle(item.title)
+    ) {
+      nextItem.title = patch.title.trim().slice(0, 180);
+      changed = true;
+    }
+
+    if (
+      patch.creator &&
+      !isPlaceholderCreator(patch.creator) &&
+      isPlaceholderCreator(item.creator)
+    ) {
+      nextItem.creator = patch.creator.trim().slice(0, 100);
+      changed = true;
+    }
+
+    if (patch.viewsEstimate) {
+      const normalizedViews =
+        formatShortViews(patch.viewsEstimate) || patch.viewsEstimate.trim().slice(0, 32);
+      if (normalizedViews && normalizedViews !== item.viewsEstimate) {
+        nextItem.viewsEstimate = normalizedViews;
+        changed = true;
+      }
+    }
+
+    if (patch.publishedTime && patch.publishedTime !== item.publishedTime) {
+      nextItem.publishedTime = patch.publishedTime.trim().slice(0, 60);
+      const exactLabel = formatPublishedExactDate(nextItem.publishedTime) || nextItem.publishedTime;
+      if (typeof item.breakdownNotes === 'string' && /Published:\s*/i.test(item.breakdownNotes)) {
+        nextItem.breakdownNotes = item.breakdownNotes.replace(
+          /Published:\s*[^|\n]+/i,
+          `Published: ${exactLabel}`
+        );
+      }
+      changed = true;
+    }
+
+    if (patch.ytMetaSource && patch.ytMetaSource !== item.ytMetaSource) {
+      nextItem.ytMetaSource = patch.ytMetaSource;
+      changed = true;
+    }
+
+    if (changed) {
+      nextItem.ytMetaUpdatedAt = patch.ytMetaUpdatedAt || nowIso;
+      nextItem.updatedAt = nowIso;
+      updatedCount++;
+      return nextItem;
+    }
+
+    return item;
+  });
+
+  if (updatedCount > 0) {
+    writeStoredFile(next);
+    invalidateGalleryCache();
+    if (isR2Configured()) {
+      await uploadJsonToR2(R2_APP_DATA.THUMBNAILS, next).catch((err) => {
+        console.warn('Failed to sync YouTube batch updates to Cloudflare R2:', err);
+      });
+    }
+  }
+
+  return { updatedCount };
 }
 
 /**
@@ -1186,6 +1286,8 @@ function projectGalleryItem(item: ThumbnailItem): ThumbnailItem {
     height: item.height,
     viewsEstimate: item.viewsEstimate,
     publishedTime: item.publishedTime,
+    ytMetaSource: item.ytMetaSource,
+    ytMetaUpdatedAt: item.ytMetaUpdatedAt,
     source: item.source,
     createdAt: item.createdAt,
     updatedAt: item.updatedAt,

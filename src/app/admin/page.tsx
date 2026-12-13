@@ -67,6 +67,9 @@ export default function AdminPage() {
   const [ocrText, setOcrText] = useState('');
   const [breakdownNotes, setBreakdownNotes] = useState('');
   const [viewsEstimate, setViewsEstimate] = useState('1.5M');
+  const [publishedTime, setPublishedTime] = useState('');
+  const [activeVideoId, setActiveVideoId] = useState<string | undefined>(undefined);
+  const [activeSourceUrl, setActiveSourceUrl] = useState<string | undefined>(undefined);
   const [emotion] = useState<ThumbnailItem['emotion']>('Shocked');
 
   // Cloudflare R2 Connection State
@@ -133,11 +136,19 @@ export default function AdminPage() {
       }
 
       setPreviewImage(resolvedImageUrl);
+      setActiveVideoId(videoId || undefined);
+      setActiveSourceUrl(
+        videoId
+          ? `https://www.youtube.com/watch?v=${videoId}`
+          : sanitizeSafeImageSrc(raw) || undefined
+      );
       if (videoTitleInput.trim()) {
         setTitle(videoTitleInput.trim());
       }
 
       if (videoId) {
+        setViewsEstimate('');
+        setPublishedTime('');
         const token = await getIdToken();
         if (token) {
           const res = await fetch('/api/youtube/details', {
@@ -154,6 +165,7 @@ export default function AdminPage() {
             if (detail?.title && !videoTitleInput.trim()) setTitle(detail.title);
             if (detail?.creator) setCreator(detail.creator);
             if (detail?.views) setViewsEstimate(detail.views);
+            if (detail?.publishedTime) setPublishedTime(detail.publishedTime);
           }
         }
       }
@@ -206,6 +218,8 @@ export default function AdminPage() {
       .filter(t => t.length > 0);
 
     let finalImageUrl = previewImage;
+    let finalViewsEstimate = viewsEstimate;
+    let finalPublishedTime = publishedTime;
     let thumbSmallUrl: string | undefined = undefined;
     let finalSource: any = 'r2-storage';
     let extractedColors = parsedColors;
@@ -230,13 +244,16 @@ export default function AdminPage() {
         },
         body: JSON.stringify({
           items: [{
+            videoId: activeVideoId,
+            sourceUrl: activeSourceUrl,
             imageUrl: previewImage,
             title: title || 'Curated Thumbnail Inspiration',
             creator: creator || 'YouTube Creator',
             niche,
             styles: selectedStyles,
             tags: parsedTags.length > 0 ? parsedTags : ['YouTube', 'CTR'],
-            viewsEstimate,
+            viewsEstimate: viewsEstimate || undefined,
+            publishedTime: publishedTime || undefined,
           }]
         })
       });
@@ -254,6 +271,12 @@ export default function AdminPage() {
       }
 
       if (uploaded?.id) assignedId = uploaded.id;
+      if (uploaded?.viewsEstimate || uploaded?.views) {
+        finalViewsEstimate = uploaded.viewsEstimate || uploaded.views;
+      }
+      if (uploaded?.publishedTime) {
+        finalPublishedTime = uploaded.publishedTime;
+      }
       if (uploaded?.imageUrl) {
         finalImageUrl = uploaded.imageUrl;
         thumbSmallUrl = uploaded.thumbSmallUrl;
@@ -274,6 +297,7 @@ export default function AdminPage() {
       title: title || 'Curated Thumbnail Inspiration',
       creator: creator || 'YouTube Creator',
       imageUrl: finalImageUrl,
+      sourceUrl: activeSourceUrl,
       thumbSmallUrl,
       niche,
       styles: selectedStyles,
@@ -282,7 +306,8 @@ export default function AdminPage() {
       ocrText,
       emotion,
       breakdownNotes,
-      viewsEstimate,
+      viewsEstimate: finalViewsEstimate || undefined,
+      publishedTime: finalPublishedTime || undefined,
       source: finalSource,
       createdAt: new Date().toISOString(),
       likesCount: 0
@@ -298,8 +323,13 @@ export default function AdminPage() {
     setVideoTitleInput('');
     setPreviewImage('');
     setTitle('');
+    setCreator('');
     setBreakdownNotes('');
     setOcrText('');
+    setViewsEstimate('1.5M');
+    setPublishedTime('');
+    setActiveVideoId(undefined);
+    setActiveSourceUrl(undefined);
   };
 
   const handleDeleteThumbnail = async (item: ThumbnailItem) => {

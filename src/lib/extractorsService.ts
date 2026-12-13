@@ -1,7 +1,9 @@
 import crypto from 'node:crypto';
 import { NicheCategory } from './types';
-import { isSafePinterestUrl, isSafeYouTubeUrl } from './urlSafety';
+import { formatShortViews } from './formatViews';
+import { isSafePinterestUrl, isSafeYouTubeDataApiUrl, isSafeYouTubeUrl } from './urlSafety';
 import { safeExternalFetch, readResponseTextWithLimit } from './ssrfFetch';
+import { getYouTubeApiKey, recordYouTubeApiQuotaUnits } from './youtubeConfig';
 
 export interface YouTubeVideoDetail {
   videoId: string;
@@ -10,7 +12,9 @@ export interface YouTubeVideoDetail {
   views?: string;
   subscribers?: string;
   publishedTime?: string;
+  publishedAt?: string;
   thumbnailUrl?: string;
+  source?: 'youtube-api-v3' | 'scrape';
 }
 
 export interface ExtractedChannelVideo {
@@ -39,34 +43,33 @@ export interface ExtractedPin {
 
 function formatViews(count: number): string {
   if (isNaN(count) || count < 0) return '';
-  if (count >= 1_000_000_000) return `${(count / 1_000_000_000).toFixed(1).replace(/\.0$/, '')}B views`;
-  if (count >= 1_000_000) return `${(count / 1_000_000).toFixed(1).replace(/\.0$/, '')}M views`;
-  if (count >= 1_000) return `${(count / 1_000).toFixed(1).replace(/\.0$/, '')}K views`;
-  return `${count} views`;
+  return formatShortViews(count) || String(Math.round(count));
 }
 
-function formatRelativeTime(dateStr?: string): string {
-  if (!dateStr) return '';
-  try {
-    const past = new Date(dateStr).getTime();
-    if (isNaN(past)) return '';
-    const diffSec = Math.floor((Date.now() - past) / 1000);
-    if (diffSec < 60) return 'just now';
-    const diffMin = Math.floor(diffSec / 60);
-    if (diffMin < 60) return `${diffMin}m ago`;
-    const diffHours = Math.floor(diffMin / 60);
-    if (diffHours < 24) return `${diffHours}h ago`;
-    const diffDays = Math.floor(diffHours / 24);
-    if (diffDays < 7) return `${diffDays}d ago`;
-    const diffWeeks = Math.floor(diffDays / 7);
-    if (diffWeeks < 5) return `${diffWeeks}w ago`;
-    const diffMonths = Math.floor(diffDays / 30);
-    if (diffMonths < 12) return `${diffMonths}mo ago`;
-    const diffYears = Math.floor(diffDays / 365);
-    return `${diffYears}y ago`;
-  } catch {
-    return '';
+function parseIsoDurationSeconds(iso?: string): number {
+  if (!iso || typeof iso !== 'string') return 0;
+  const match = iso.match(/^P(?:(\d+)D)?T?(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$/i);
+  if (!match) return 0;
+  const days = Number(match[1] || 0);
+  const hours = Number(match[2] || 0);
+  const mins = Number(match[3] || 0);
+  const secs = Number(match[4] || 0);
+  return days * 86400 + hours * 3600 + mins * 60 + secs;
+}
+
+function pickBestApiThumbnail(thumbnails: any, videoId: string): string {
+  const candidates = [
+    thumbnails?.maxres?.url,
+    thumbnails?.standard?.url,
+    thumbnails?.high?.url,
+    thumbnails?.medium?.url,
+  ];
+  for (const url of candidates) {
+    if (typeof url === 'string' && isSafeYouTubeUrl(url)) {
+      return url;
+    }
   }
+  return `https://i.ytimg.com/vi/${videoId}/maxresdefault.jpg`;
 }
 
 export function extractYouTubeVideoId(input: string): string | null {
@@ -78,23 +81,144 @@ export function extractYouTubeVideoId(input: string): string | null {
   return match?.[1] || null;
 }
 
+async function fetchYouTubeVideosApiV3Chunk(
+  videoIds: string[],
+  apiKey: string
+): Promise<{
+  details: Record<string, YouTubeVideoDetail & { durationSeconds?: number; isExplicitShort?: boolean }>;
+  ok: boolean;
+}> {
+  const cleanIds = videoIds.filter((id) => /^[a-zA-Z0-9_-]{11}$/.test(id)).slice(0, 50);
+  const details: Record<string, YouTubeVideoDetail & { durationSeconds?: number; isExplicitShort?: boolean }> = {};
+  if (cleanIds.length === 0 || !apiKey) {
+    return { details, ok: false };
+  }
+
+  try {
+    const apiUrl = `https://www.googleapis.com/youtube/v3/videos?part=snippet,statistics,contentDetails&id=${encodeURIComponent(cleanIds.join(','))}`;
+    const res = await safeExternalFetch(apiUrl, {
+      allowedUrlCheck: isSafeYouTubeDataApiUrl,
+      timeoutMs: 10000,
+      headers: {
+        'X-Goog-Api-Key': apiKey,
+        Accept: 'application/json',
+      },
+    });
+    recordYouTubeApiQuotaUnits(1);
+    if (!res.ok) {
+      return { details, ok: false };
+    }
+
+    const text = await readResponseTextWithLimit(res, 2 * 1024 * 1024);
+    const data = JSON.parse(text);
+    const items = Array.isArray(data?.items) ? data.items : [];
+
+    for (const item of items) {
+      const vid = typeof item?.id === 'string' ? item.id.trim() : '';
+      if (!vid || !/^[a-zA-Z0-9_-]{11}$/.test(vid)) continue;
+
+      const snippet = item.snippet || {};
+      const stats = item.statistics || {};
+      const contentDetails = item.contentDetails || {};
+
+      const title = typeof snippet.title === 'string' ? snippet.title.trim() : undefined;
+      let creator = typeof snippet.channelTitle === 'string' ? snippet.channelTitle.trim() : undefined;
+      if (creator && creator === 'YouTube Creator') {
+        creator = 'Unknown';
+      }
+
+      const publishedAt =
+        typeof snippet.publishedAt === 'string' && snippet.publishedAt.trim()
+          ? snippet.publishedAt.trim()
+          : undefined;
+
+      const rawViewCount = stats.viewCount !== undefined ? Number(stats.viewCount) : NaN;
+      const views = Number.isFinite(rawViewCount) && rawViewCount >= 0
+        ? formatViews(rawViewCount)
+        : undefined;
+
+      const durationSeconds = parseIsoDurationSeconds(contentDetails.duration);
+      const lowerTitle = (title || '').toLowerCase();
+      const lowerDesc = typeof snippet.description === 'string' ? snippet.description.toLowerCase() : '';
+      const isExplicitShort =
+        lowerTitle.includes('#shorts') ||
+        lowerTitle.includes('#short') ||
+        lowerTitle.includes('#reels') ||
+        lowerDesc.includes('#shorts');
+
+      details[vid] = {
+        videoId: vid,
+        title,
+        creator: creator || 'Unknown',
+        views,
+        publishedTime: publishedAt,
+        publishedAt,
+        thumbnailUrl: pickBestApiThumbnail(snippet.thumbnails, vid),
+        source: 'youtube-api-v3',
+        durationSeconds,
+        isExplicitShort,
+      };
+    }
+
+    return { details, ok: true };
+  } catch {
+    return { details, ok: false };
+  }
+}
+
 export async function fetchYouTubeVideoDetailsBatch(
   videoIds: string[]
 ): Promise<Record<string, YouTubeVideoDetail>> {
   const cleanIds = Array.from(
     new Set(videoIds.map((id) => id.trim()).filter((id) => /^[a-zA-Z0-9_-]{11}$/.test(id)))
-  ).slice(0, 30);
+  ).slice(0, 50);
 
   const results: Record<string, YouTubeVideoDetail> = {};
   if (cleanIds.length === 0) return results;
 
+  // 1. Prefer authoritative YouTube Data API v3 when configured
+  let remainingIds = [...cleanIds];
+  try {
+    const { apiKey } = await getYouTubeApiKey();
+    if (apiKey) {
+      const apiRes = await fetchYouTubeVideosApiV3Chunk(cleanIds, apiKey);
+      if (apiRes.ok) {
+        const missed: string[] = [];
+        for (const vid of cleanIds) {
+          const hit = apiRes.details[vid];
+          if (hit) {
+            results[vid] = {
+              videoId: hit.videoId,
+              title: hit.title,
+              creator: hit.creator,
+              views: hit.views,
+              publishedTime: hit.publishedTime,
+              publishedAt: hit.publishedAt,
+              thumbnailUrl: hit.thumbnailUrl,
+              source: 'youtube-api-v3',
+            };
+          } else {
+            missed.push(vid);
+          }
+        }
+        remainingIds = missed;
+      }
+    }
+  } catch {}
+
+  if (remainingIds.length === 0) {
+    return results;
+  }
+
+  // 2. Fallback to oEmbed + public watch page when API key is not configured or item missed
   await Promise.all(
-    cleanIds.map(async (cleanId) => {
+    remainingIds.map(async (cleanId) => {
       let title: string | undefined;
       let creator: string | undefined;
       let views: string | undefined;
       let subscribers: string | undefined;
       let publishedTime: string | undefined;
+      let publishedAt: string | undefined;
 
       try {
         const oembedUrl = `https://www.youtube.com/oembed?url=https://www.youtube.com/watch?v=${encodeURIComponent(cleanId)}&format=json`;
@@ -130,7 +254,7 @@ export async function fetchYouTubeVideoDetailsBatch(
 
           if (metaCountMatch?.[1]) views = formatViews(parseInt(metaCountMatch[1], 10));
           else if (jsonCountMatch?.[1]) views = formatViews(parseInt(jsonCountMatch[1], 10));
-          else if (simpleTextMatch?.[1]) views = simpleTextMatch[1];
+          else if (simpleTextMatch?.[1]) views = formatShortViews(simpleTextMatch[1]) || simpleTextMatch[1];
 
           const subsMatch =
             html.match(/"subscriberCountText":\s*\{\s*"simpleText":\s*["']([^"']+)["']/i) ||
@@ -139,14 +263,19 @@ export async function fetchYouTubeVideoDetailsBatch(
             subscribers = subsMatch[1].replace(/subscribers?/i, 'subs').trim();
           }
 
-          const dateMatch =
-            html.match(/"dateText":\s*\{\s*"simpleText":\s*["']([^"']+)["']/i) ||
-            html.match(/"relativeDateText":\s*\{\s*"simpleText":\s*["']([^"']+)["']/i);
-          if (dateMatch?.[1]) {
-            publishedTime = dateMatch[1];
+          const uploadDateMeta =
+            html.match(/itemprop=["']uploadDate["']\s+content=["']([^"']+)["']/i) ||
+            html.match(/itemprop=["']datePublished["']\s+content=["']([^"']+)["']/i);
+          if (uploadDateMeta?.[1]) {
+            publishedAt = uploadDateMeta[1].trim();
+            publishedTime = publishedAt;
           } else {
-            const uploadDateMeta = html.match(/itemprop=["']uploadDate["']\s+content=["']([^"']+)["']/i);
-            if (uploadDateMeta?.[1]) publishedTime = formatRelativeTime(uploadDateMeta[1]);
+            const dateMatch =
+              html.match(/"dateText":\s*\{\s*"simpleText":\s*["']([^"']+)["']/i) ||
+              html.match(/"relativeDateText":\s*\{\s*"simpleText":\s*["']([^"']+)["']/i);
+            if (dateMatch?.[1]) {
+              publishedTime = dateMatch[1];
+            }
           }
 
           if (!creator) {
@@ -166,7 +295,7 @@ export async function fetchYouTubeVideoDetailsBatch(
         creator = 'Unknown';
       }
 
-      if (title || creator || views) {
+      if (title || creator || views || publishedTime) {
         results[cleanId] = {
           videoId: cleanId,
           title,
@@ -174,13 +303,174 @@ export async function fetchYouTubeVideoDetailsBatch(
           views,
           subscribers,
           publishedTime,
+          publishedAt,
           thumbnailUrl: `https://i.ytimg.com/vi/${cleanId}/maxresdefault.jpg`,
+          source: 'scrape',
         };
       }
     })
   );
 
   return results;
+}
+
+async function resolveChannelViaApiV3(
+  cleanInput: string,
+  targetUrl: string,
+  apiKey: string
+): Promise<{
+  channelId: string;
+  channelTitle: string;
+  channelAvatar: string;
+  uploadsPlaylistId: string;
+} | null> {
+  const fetchChannelQuery = async (queryParam: string) => {
+    const url = `https://www.googleapis.com/youtube/v3/channels?part=snippet,contentDetails&${queryParam}`;
+    const res = await safeExternalFetch(url, {
+      allowedUrlCheck: isSafeYouTubeDataApiUrl,
+      timeoutMs: 8000,
+      headers: {
+        'X-Goog-Api-Key': apiKey,
+        Accept: 'application/json',
+      },
+    });
+    recordYouTubeApiQuotaUnits(1);
+    if (!res.ok) return null;
+    const data = JSON.parse(await readResponseTextWithLimit(res, 512 * 1024));
+    const ch = Array.isArray(data?.items) ? data.items[0] : null;
+    if (!ch?.contentDetails?.relatedPlaylists?.uploads) return null;
+    return {
+      channelId: String(ch.id || ''),
+      channelTitle: String(ch.snippet?.title || cleanInput),
+      channelAvatar: String(
+        ch.snippet?.thumbnails?.medium?.url || ch.snippet?.thumbnails?.default?.url || ''
+      ),
+      uploadsPlaylistId: String(ch.contentDetails.relatedPlaylists.uploads),
+    };
+  };
+
+  try {
+    const channelIdMatch = targetUrl.match(/\/channel\/(UC[a-zA-Z0-9_-]{22})/i);
+    if (channelIdMatch?.[1]) {
+      return await fetchChannelQuery(`id=${encodeURIComponent(channelIdMatch[1])}`);
+    }
+
+    const handleMatch = targetUrl.match(/youtube\.com\/(@[a-zA-Z0-9_.-]+)/i);
+    if (handleMatch?.[1]) {
+      const hit = await fetchChannelQuery(`forHandle=${encodeURIComponent(handleMatch[1])}`);
+      if (hit) return hit;
+    }
+
+    if (cleanInput.startsWith('@')) {
+      const hit = await fetchChannelQuery(`forHandle=${encodeURIComponent(cleanInput)}`);
+      if (hit) return hit;
+    }
+
+    const userMatch = targetUrl.match(/youtube\.com\/(?:user|c)\/([a-zA-Z0-9_.-]+)/i);
+    if (userMatch?.[1]) {
+      const hit = await fetchChannelQuery(`forUsername=${encodeURIComponent(userMatch[1])}`);
+      if (hit) return hit;
+    }
+  } catch {}
+  return null;
+}
+
+async function extractChannelViaApiV3(
+  cleanInput: string,
+  targetUrl: string,
+  requestedLimit: number,
+  apiKey: string
+): Promise<{
+  channel: { name: string; avatar: string; url: string };
+  videos: ExtractedChannelVideo[];
+} | null> {
+  const ch = await resolveChannelViaApiV3(cleanInput, targetUrl, apiKey);
+  if (!ch) return null;
+
+  // Fetch up to 2.5x requestedLimit candidate IDs so we still fulfill requestedLimit after filtering Shorts
+  const candidateLimit = Math.min(Math.max(requestedLimit * 2, 50), 150);
+  const candidateIds: string[] = [];
+  const seenIds = new Set<string>();
+  let nextPageToken = '';
+
+  for (let page = 0; page < 4 && candidateIds.length < candidateLimit; page++) {
+    const pageParam = nextPageToken ? `&pageToken=${encodeURIComponent(nextPageToken)}` : '';
+    const plUrl = `https://www.googleapis.com/youtube/v3/playlistItems?part=contentDetails&playlistId=${encodeURIComponent(ch.uploadsPlaylistId)}&maxResults=50${pageParam}`;
+    const res = await safeExternalFetch(plUrl, {
+      allowedUrlCheck: isSafeYouTubeDataApiUrl,
+      timeoutMs: 9000,
+      headers: {
+        'X-Goog-Api-Key': apiKey,
+        Accept: 'application/json',
+      },
+    });
+    recordYouTubeApiQuotaUnits(1);
+    if (!res.ok) break;
+
+    const data = JSON.parse(await readResponseTextWithLimit(res, 1024 * 1024));
+    const items = Array.isArray(data?.items) ? data.items : [];
+    for (const item of items) {
+      const vid = item?.contentDetails?.videoId;
+      if (typeof vid === 'string' && /^[a-zA-Z0-9_-]{11}$/.test(vid) && !seenIds.has(vid)) {
+        seenIds.add(vid);
+        candidateIds.push(vid);
+      }
+    }
+    nextPageToken = typeof data?.nextPageToken === 'string' ? data.nextPageToken : '';
+    if (!nextPageToken) break;
+  }
+
+  if (candidateIds.length === 0) return null;
+
+  const longForm: ExtractedChannelVideo[] = [];
+  const fallbackShortOrUnknown: ExtractedChannelVideo[] = [];
+
+  for (let i = 0; i < candidateIds.length; i += 50) {
+    const chunk = candidateIds.slice(i, i + 50);
+    const { details, ok } = await fetchYouTubeVideosApiV3Chunk(chunk, apiKey);
+    if (!ok) continue;
+
+    for (const vid of chunk) {
+      const d = details[vid];
+      if (!d) continue;
+      const titleText = d.title || 'YouTube Video';
+      const creatorName = d.creator && d.creator !== 'Unknown' ? d.creator : ch.channelTitle;
+      const { niche, tags } = classifyNicheFromTitle(titleText, creatorName);
+      const entry: ExtractedChannelVideo = {
+        id: `ch-yt-${vid}`,
+        videoId: vid,
+        title: titleText,
+        creator: creatorName || 'YouTube Creator',
+        imageUrl: `https://i.ytimg.com/vi/${vid}/maxresdefault.jpg`,
+        sourceUrl: `https://www.youtube.com/watch?v=${vid}`,
+        niche,
+        tags,
+        views: d.views || '',
+        publishedTime: d.publishedTime || '',
+      };
+
+      const isShortClip = Boolean(d.isExplicitShort) || (d.durationSeconds !== undefined && d.durationSeconds > 0 && d.durationSeconds <= 61);
+      if (isShortClip) {
+        if (!d.isExplicitShort) fallbackShortOrUnknown.push(entry);
+      } else {
+        longForm.push(entry);
+      }
+    }
+
+    if (longForm.length >= requestedLimit) break;
+  }
+
+  const finalList = (longForm.length > 0 ? longForm : fallbackShortOrUnknown).slice(0, requestedLimit);
+  if (finalList.length === 0) return null;
+
+  return {
+    channel: {
+      name: ch.channelTitle || cleanInput,
+      avatar: ch.channelAvatar,
+      url: targetUrl,
+    },
+    videos: finalList,
+  };
 }
 
 function classifyNicheFromTitle(title: string, channelName = ''): { niche: NicheCategory; tags: string[] } {
@@ -340,7 +630,7 @@ function extractAllVideos(
                 const txt = (part.text?.content || '').trim();
                 const a11y = (part.accessibilityLabel || '').trim();
                 if (a11y.toLowerCase().includes('view') || txt.toLowerCase().includes('view')) {
-                  viewsText = a11y || (txt ? `${txt} views` : '');
+                  viewsText = formatShortViews(a11y || txt) || a11y || txt;
                 } else if (
                   a11y.toLowerCase().includes('ago') ||
                   txt.toLowerCase().includes('ago') ||
@@ -349,7 +639,7 @@ function extractAllVideos(
                 ) {
                   publishedText = txt || a11y;
                 } else if (!viewsText && /^\d+[\d\.,]*[KMB]?$/i.test(txt)) {
-                  viewsText = `${txt} views`;
+                  viewsText = formatShortViews(txt) || txt;
                 }
               }
             }
@@ -384,10 +674,11 @@ function extractAllVideos(
           renderer.ownerText?.runs?.[0]?.text ||
           renderer.shortBylineText?.runs?.[0]?.text ||
           channelFallbackName;
-        const viewText =
+        const rawViewText =
           renderer.viewCountText?.simpleText ||
           renderer.viewCountText?.runs?.map((r: any) => r.text).join('') ||
           '';
+        const viewText = formatShortViews(rawViewText) || rawViewText;
         const published = renderer.publishedTimeText?.simpleText || '';
         const { niche, tags } = classifyNicheFromTitle(titleText, ownerName);
         list.push({
@@ -437,22 +728,29 @@ export async function extractYouTubeChannelOrVideo(
 
   const singleVideoId = extractYouTubeVideoId(cleanInput);
   if (singleVideoId) {
-    let videoTitle = 'YouTube Video';
-    let authorName = 'YouTube Creator';
-    let thumbUrl = `https://i.ytimg.com/vi/${singleVideoId}/maxresdefault.jpg`;
+    const batchDetails = await fetchYouTubeVideoDetailsBatch([singleVideoId]).catch(
+      () => ({} as Record<string, YouTubeVideoDetail>)
+    );
+    const det = batchDetails[singleVideoId];
 
-    try {
-      const oembedRes = await safeExternalFetch(
-        `https://www.youtube.com/oembed?url=https://www.youtube.com/watch?v=${encodeURIComponent(singleVideoId)}&format=json`,
-        { allowedUrlCheck: isSafeYouTubeUrl, timeoutMs: 8000 }
-      );
-      if (oembedRes.ok) {
-        const odata = JSON.parse(await readResponseTextWithLimit(oembedRes, 256 * 1024));
-        if (odata.title) videoTitle = odata.title;
-        if (odata.author_name) authorName = odata.author_name;
-        if (odata.thumbnail_url && isSafeYouTubeUrl(odata.thumbnail_url)) thumbUrl = odata.thumbnail_url;
-      }
-    } catch {}
+    let videoTitle = det?.title || 'YouTube Video';
+    let authorName = det?.creator && det.creator !== 'Unknown' ? det.creator : 'YouTube Creator';
+    let thumbUrl = det?.thumbnailUrl || `https://i.ytimg.com/vi/${singleVideoId}/maxresdefault.jpg`;
+
+    if (videoTitle === 'YouTube Video' || authorName === 'YouTube Creator') {
+      try {
+        const oembedRes = await safeExternalFetch(
+          `https://www.youtube.com/oembed?url=https://www.youtube.com/watch?v=${encodeURIComponent(singleVideoId)}&format=json`,
+          { allowedUrlCheck: isSafeYouTubeUrl, timeoutMs: 8000 }
+        );
+        if (oembedRes.ok) {
+          const odata = JSON.parse(await readResponseTextWithLimit(oembedRes, 256 * 1024));
+          if (odata.title && videoTitle === 'YouTube Video') videoTitle = odata.title;
+          if (odata.author_name && authorName === 'YouTube Creator') authorName = odata.author_name;
+          if (odata.thumbnail_url && isSafeYouTubeUrl(odata.thumbnail_url)) thumbUrl = odata.thumbnail_url;
+        }
+      } catch {}
+    }
 
     const { niche, tags } = classifyNicheFromTitle(videoTitle, authorName);
     const singleItem: ExtractedChannelVideo = {
@@ -464,6 +762,8 @@ export async function extractYouTubeChannelOrVideo(
       sourceUrl: `https://www.youtube.com/watch?v=${singleVideoId}`,
       niche,
       tags,
+      views: det?.views || '',
+      publishedTime: det?.publishedTime || '',
     };
 
     return {
@@ -507,6 +807,25 @@ export async function extractYouTubeChannelOrVideo(
     };
   }
 
+  // Prefer official YouTube Data API v3 when API key is configured
+  let apiKey = '';
+  try {
+    apiKey = (await getYouTubeApiKey()).apiKey;
+    if (apiKey) {
+      const apiChannel = await extractChannelViaApiV3(cleanInput, targetUrl, requestedLimit, apiKey);
+      if (apiChannel && apiChannel.videos.length > 0) {
+        return {
+          success: true,
+          channel: apiChannel.channel,
+          count: apiChannel.videos.length,
+          requestedLimit,
+          videos: apiChannel.videos,
+          items: apiChannel.videos,
+        };
+      }
+    }
+  } catch {}
+
   const headers = {
     'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36',
     Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8',
@@ -543,6 +862,26 @@ export async function extractYouTubeChannelOrVideo(
 
     const channelIdMatch = html.match(/channel_id=([a-zA-Z0-9_-]{24})/) || html.match(/browse_id=([a-zA-Z0-9_-]{24})/);
     if (channelIdMatch?.[1]) channelId = channelIdMatch[1];
+
+    // If API key is set and URL was a custom /c/ handle that needed HTML channelId resolution, try API v3 now
+    if (apiKey && channelId) {
+      const apiById = await extractChannelViaApiV3(
+        cleanInput,
+        `https://www.youtube.com/channel/${channelId}`,
+        requestedLimit,
+        apiKey
+      ).catch(() => null);
+      if (apiById && apiById.videos.length > 0) {
+        return {
+          success: true,
+          channel: apiById.channel,
+          count: apiById.videos.length,
+          requestedLimit,
+          videos: apiById.videos,
+          items: apiById.videos,
+        };
+      }
+    }
 
     const apiKeyMatch = html.match(/"INNERTUBE_API_KEY":"([a-zA-Z0-9_-]{20,80})"/);
     if (apiKeyMatch?.[1]) innertubeApiKey = apiKeyMatch[1];
@@ -622,7 +961,7 @@ export async function extractYouTubeChannelOrVideo(
               sourceUrl: `https://www.youtube.com/watch?v=${vId}`,
               niche,
               tags,
-              publishedTime: pub ? pub.slice(0, 10) : '',
+              publishedTime: pub || '',
             });
           }
         }
@@ -639,6 +978,29 @@ export async function extractYouTubeChannelOrVideo(
     uniqueVideos.push(v);
   }
   extractedVideos = uniqueVideos.slice(0, requestedLimit);
+
+  // If API key is configured and scraped videos lack API v3 views/dates, enrich in batches of 50
+  if (apiKey && extractedVideos.length > 0) {
+    for (let i = 0; i < extractedVideos.length; i += 50) {
+      const slice = extractedVideos.slice(i, i + 50);
+      const needsEnrich = slice.filter((v) => !v.views || !v.publishedTime);
+      if (needsEnrich.length === 0) continue;
+      const { details, ok } = await fetchYouTubeVideosApiV3Chunk(
+        needsEnrich.map((v) => v.videoId),
+        apiKey
+      );
+      if (!ok) continue;
+      for (const v of slice) {
+        const d = details[v.videoId];
+        if (d) {
+          if (d.views) v.views = d.views;
+          if (d.publishedTime) v.publishedTime = d.publishedTime;
+          if (d.title) v.title = d.title;
+          if (d.creator && d.creator !== 'Unknown') v.creator = d.creator;
+        }
+      }
+    }
+  }
 
   if (extractedVideos.length === 0) {
     return {

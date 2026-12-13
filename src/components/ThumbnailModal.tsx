@@ -4,7 +4,7 @@ import React, { useEffect, useState } from 'react';
 import { Pencil, Check, X as XIcon, Trash2, Download, ImageOff, Folder, Plus } from 'lucide-react';
 import { ThumbnailItem, CollectionBoard } from '../lib/types';
 import { getCachedYouTubeDetail, resolveThumbnailDisplayMeta } from '../lib/youtubeMetadataCache';
-import { formatShortViews } from '../lib/formatViews';
+import { formatShortViews, formatPublishedDisplay } from '../lib/formatViews';
 import { sanitizeSafeHref, sanitizeSafeImageSrc } from '../lib/urlSafety';
 import { toggleThumbnailInCollection, saveCollection } from '../lib/storage';
 import { useAuth } from '../lib/authContext';
@@ -20,25 +20,6 @@ interface ThumbnailModalProps {
   ) => void;
   collections?: CollectionBoard[];
   onCollectionsChange?: (cols: CollectionBoard[]) => void;
-}
-
-// Relative time formatter
-function formatTimeAgo(dateStr?: string): string {
-  if (!dateStr) return '';
-  try {
-    const d = new Date(dateStr).getTime();
-    if (isNaN(d)) return '';
-    const diff = (Date.now() - d) / 1000;
-    if (diff < 60) return 'just now';
-    if (diff < 3600) return `${Math.floor(diff / 60)}m ago`;
-    if (diff < 86400) return `${Math.floor(diff / 3600)}h ago`;
-    if (diff < 604800) return `${Math.floor(diff / 86400)}d ago`;
-    if (diff < 2592000) return `${Math.floor(diff / 604800)}w ago`;
-    if (diff < 31536000) return `${Math.floor(diff / 2592000)}mo ago`;
-    return `${Math.floor(diff / 31536000)}y ago`;
-  } catch {
-    return '';
-  }
 }
 
 export const ThumbnailModal: React.FC<ThumbnailModalProps> = ({
@@ -101,7 +82,11 @@ export const ThumbnailModal: React.FC<ThumbnailModalProps> = ({
     (resolved.creator ? `${resolved.creator} Thumbnail` : 'Thumbnail Preview');
 
   const shortViews = formatShortViews(resolved.views);
-  const displayTime = resolved.publishedTime || formatTimeAgo(item.createdAt);
+  const publishedDisplay = formatPublishedDisplay(resolved.publishedTime, item.createdAt, {
+    isClient: true,
+    includeExact: Boolean(resolved.publishedTime),
+  });
+  const displayTime = publishedDisplay.text;
 
   const isYouTube = Boolean(
     item.sourceUrl &&

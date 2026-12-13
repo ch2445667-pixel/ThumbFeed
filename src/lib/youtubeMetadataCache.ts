@@ -1,6 +1,7 @@
 import { ThumbnailItem } from './types';
 
-const CACHE_KEY = 'thumbvault_yt_metadata_cache_v2';
+const CACHE_KEY = 'thumbvault_yt_metadata_cache_v3';
+const CACHE_TTL_MS = 6 * 60 * 60 * 1000;
 
 export interface CachedYTDetail {
   videoId: string;
@@ -9,6 +10,7 @@ export interface CachedYTDetail {
   views?: string;
   subscribers?: string;
   publishedTime?: string;
+  source?: 'youtube-api-v3' | 'scrape';
   cachedAt: number;
 }
 
@@ -49,8 +51,9 @@ function loadFromStorage() {
     const raw = localStorage.getItem(CACHE_KEY);
     if (raw) {
       const parsed: Record<string, CachedYTDetail> = JSON.parse(raw);
+      const now = Date.now();
       for (const [key, val] of Object.entries(parsed)) {
-        if (val && val.videoId) {
+        if (val && val.videoId && now - (val.cachedAt || 0) < CACHE_TTL_MS) {
           val.creator = normalizeCreatorName(val.creator);
           setLruCacheEntry(key, val);
         }
@@ -81,7 +84,6 @@ function saveToStorage() {
 export function extractYoutubeVideoId(urlOrStr: string): string | null {
   if (!urlOrStr || typeof urlOrStr !== 'string') return null;
 
-  // Check standard YouTube links or thumbnail image paths
   const match = urlOrStr.match(
     /(?:v=|vi\/|youtu\.be\/|\/shorts\/|\/embed\/|\/live\/|thumb-yt-|ch-yt-|yt-vid-)([a-zA-Z0-9_-]{11})/i
   );
@@ -89,9 +91,36 @@ export function extractYoutubeVideoId(urlOrStr: string): string | null {
     return match[1];
   }
 
-  // Check direct 11-char ID
   if (/^[a-zA-Z0-9_-]{11}$/.test(urlOrStr.trim())) {
     return urlOrStr.trim();
+  }
+
+  return null;
+}
+
+/**
+ * Strict check determining whether a gallery item originates from YouTube
+ * and returning its 11-character YouTube video ID. Non-YouTube thumbnails
+ * (direct uploads, Pinterest imports, movie posters) strictly return null.
+ */
+export function getYouTubeVideoIdFromItem(item: Partial<ThumbnailItem>): string | null {
+  if (!item || item.kind === 'poster') return null;
+
+  if (typeof item.sourceUrl === 'string' && /youtube\.com|youtu\.be/i.test(item.sourceUrl)) {
+    const m = item.sourceUrl.match(
+      /(?:watch\?(?:.*&)?v=|youtu\.be\/|\/shorts\/|\/embed\/|\/live\/)([a-zA-Z0-9_-]{11})/i
+    );
+    if (m?.[1]) return m[1];
+  }
+
+  if (typeof item.imageUrl === 'string' && /(?:i\.ytimg\.com|img\.youtube\.com)\/vi\//i.test(item.imageUrl)) {
+    const m = item.imageUrl.match(/\/vi\/([a-zA-Z0-9_-]{11})/i);
+    if (m?.[1]) return m[1];
+  }
+
+  if (typeof item.id === 'string') {
+    const m = item.id.match(/^(?:thumb-yt-|ch-yt-|yt-vid-)([a-zA-Z0-9_-]{11})$/i);
+    if (m?.[1]) return m[1];
   }
 
   return null;
@@ -102,11 +131,11 @@ const inFlightIds = new Set<string>();
 
 /**
  * Proactively fetches YouTube details (title, creator, view count, subs, time) for items
- * that originate from YouTube and are missing channel name or views.
+ * that originate from YouTube and are missing channel name, views, or upload date.
  */
 export async function fetchMissingYouTubeDetails(
   items: ThumbnailItem[]
-): Promise<Record<string, { title?: string; creator?: string; views?: string; subscribers?: string; publishedTime?: string }>> {
+): Promise<Record<string, { title?: string; creator?: string; views?: string; subscribers?: string; publishedTime?: string; source?: 'youtube-api-v3' | 'scrape' }>> {
   if (typeof window === 'undefined' || !items || items.length === 0) {
     return {};
   }
@@ -114,18 +143,14 @@ export async function fetchMissingYouTubeDetails(
   loadFromStorage();
 
   const missingVideoIds: string[] = [];
+  const now = Date.now();
 
   for (const item of items) {
-    const vid =
-      extractYoutubeVideoId(item.sourceUrl || '') ||
-      extractYoutubeVideoId(item.imageUrl || '') ||
-      extractYoutubeVideoId(item.id || '');
-
+    const vid = getYouTubeVideoIdFromItem(item);
     if (!vid) continue;
 
-    // Check if we already have it in memory/cache
     const cached = memoryCache.get(vid);
-    if (cached) {
+    if (cached && now - cached.cachedAt < CACHE_TTL_MS) {
       continue;
     }
 
@@ -136,7 +161,7 @@ export async function fetchMissingYouTubeDetails(
   }
 
   if (missingVideoIds.length === 0) {
-    const allCached: Record<string, { title?: string; creator?: string; views?: string; subscribers?: string; publishedTime?: string }> = {};
+    const allCached: Record<string, { title?: string; creator?: string; views?: string; subscribers?: string; publishedTime?: string; source?: 'youtube-api-v3' | 'scrape' }> = {};
     memoryCache.forEach((v, k) => {
       allCached[k] = {
         title: v.title,
@@ -144,13 +169,13 @@ export async function fetchMissingYouTubeDetails(
         views: v.views,
         subscribers: v.subscribers,
         publishedTime: v.publishedTime,
+        source: v.source,
       };
     });
     return allCached;
   }
 
-  // Fetch up to 30 at a time (only when authenticated)
-  const batch = missingVideoIds.slice(0, 30);
+  const batch = missingVideoIds.slice(0, 50);
 
   try {
     const { getFirebaseIdToken } = await import('./firebase');
@@ -162,14 +187,14 @@ export async function fetchMissingYouTubeDetails(
           'Content-Type': 'application/json',
           Authorization: `Bearer ${token}`,
         },
-        body: JSON.stringify({ videoIds: batch }),
+        body: JSON.stringify({ videoIds: batch, persist: true }),
       });
 
       if (res.ok) {
         const data = await res.json();
         const details: Record<
           string,
-          { title?: string; creator?: string; views?: string; subscribers?: string; publishedTime?: string }
+          { title?: string; creator?: string; views?: string; subscribers?: string; publishedTime?: string; source?: 'youtube-api-v3' | 'scrape' }
         > = data.details || {};
 
         for (const [vid, detail] of Object.entries(details)) {
@@ -181,6 +206,7 @@ export async function fetchMissingYouTubeDetails(
               views: detail.views,
               subscribers: detail.subscribers,
               publishedTime: detail.publishedTime,
+              source: detail.source,
               cachedAt: Date.now(),
             });
           }
@@ -194,7 +220,7 @@ export async function fetchMissingYouTubeDetails(
     batch.forEach((id) => inFlightIds.delete(id));
   }
 
-  const allCached: Record<string, { title?: string; creator?: string; views?: string; subscribers?: string; publishedTime?: string }> = {};
+  const allCached: Record<string, { title?: string; creator?: string; views?: string; subscribers?: string; publishedTime?: string; source?: 'youtube-api-v3' | 'scrape' }> = {};
   memoryCache.forEach((v, k) => {
     allCached[k] = {
       title: v.title,
@@ -202,25 +228,25 @@ export async function fetchMissingYouTubeDetails(
       views: v.views,
       subscribers: v.subscribers,
       publishedTime: v.publishedTime,
+      source: v.source,
     };
   });
   return allCached;
 }
 
 /**
- * Returns any cached metadata for a given item if available.
+ * Returns any cached metadata for a given YouTube item if available and fresh.
  */
 export function getCachedYouTubeDetail(
   item: ThumbnailItem
-): { title?: string; creator?: string; views?: string; subscribers?: string; publishedTime?: string } | null {
+): { title?: string; creator?: string; views?: string; subscribers?: string; publishedTime?: string; source?: 'youtube-api-v3' | 'scrape' } | null {
   loadFromStorage();
-  const vid =
-    extractYoutubeVideoId(item.sourceUrl || '') ||
-    extractYoutubeVideoId(item.imageUrl || '') ||
-    extractYoutubeVideoId(item.id || '');
+  const vid = getYouTubeVideoIdFromItem(item);
   if (!vid) return null;
   const found = memoryCache.get(vid);
-  return found || null;
+  if (!found) return null;
+  if (Date.now() - found.cachedAt >= CACHE_TTL_MS) return null;
+  return found;
 }
 
 export function updateCachedYouTubeDetail(
@@ -229,10 +255,7 @@ export function updateCachedYouTubeDetail(
 ): void {
   if (typeof window === 'undefined') return;
   loadFromStorage();
-  const vid =
-    extractYoutubeVideoId(item.sourceUrl || '') ||
-    extractYoutubeVideoId(item.imageUrl || '') ||
-    extractYoutubeVideoId(item.id || '');
+  const vid = getYouTubeVideoIdFromItem(item);
   if (!vid) return;
 
   const existing = memoryCache.get(vid);
@@ -246,9 +269,19 @@ export function updateCachedYouTubeDetail(
     views: updates.views !== undefined ? updates.views : existing?.views,
     subscribers: existing?.subscribers,
     publishedTime: existing?.publishedTime,
+    source: existing?.source,
     cachedAt: Date.now(),
   });
   saveToStorage();
+}
+
+export function clearYouTubeMetadataCache(): void {
+  memoryCache.clear();
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.removeItem(CACHE_KEY);
+    localStorage.removeItem('thumbvault_yt_metadata_cache_v2');
+  } catch {}
 }
 
 export function isPlaceholderCreator(name?: string): boolean {
@@ -281,10 +314,13 @@ export function resolveThumbnailDisplayMeta(
   item: ThumbnailItem,
   cachedYT: ReturnType<typeof getCachedYouTubeDetail> | null
 ): { title: string; creator: string; views: string; publishedTime: string } {
+  const isYT = Boolean(getYouTubeVideoIdFromItem(item));
+  const ytCache = isYT ? cachedYT : null;
+
   const itemCreator = !isPlaceholderCreator(item.creator) ? item.creator!.trim() : '';
   const cachedCreator =
-    cachedYT?.creator && !isPlaceholderCreator(cachedYT.creator)
-      ? cachedYT.creator.trim()
+    ytCache?.creator && !isPlaceholderCreator(ytCache.creator)
+      ? ytCache.creator.trim()
       : '';
   const creator = itemCreator || cachedCreator;
 
@@ -293,14 +329,24 @@ export function resolveThumbnailDisplayMeta(
 
   const itemTitle = !isPlaceholderTitle(item.title) ? cleanRawTitle(item.title) : '';
   const cachedTitle =
-    cachedYT?.title && !isPlaceholderTitle(cachedYT.title)
-      ? cleanRawTitle(cachedYT.title)
+    ytCache?.title && !isPlaceholderTitle(ytCache.title)
+      ? cleanRawTitle(ytCache.title)
       : '';
   const title = itemTitle || cachedTitle;
 
-  const views = (item.viewsEstimate ?? '').trim() || (cachedYT?.views ?? '').trim();
-  const publishedTime = cachedYT?.publishedTime || item.publishedTime || '';
+  const itemViews = (item.viewsEstimate ?? '').trim();
+  const cachedViews = (ytCache?.views ?? '').trim();
+  const views =
+    isYT && ytCache?.source === 'youtube-api-v3' && item.ytMetaSource !== 'youtube-api-v3'
+      ? cachedViews || itemViews
+      : itemViews || cachedViews;
+
+  const itemPub = (item.publishedTime ?? '').trim();
+  const cachedPub = (ytCache?.publishedTime ?? '').trim();
+  const publishedTime =
+    isYT && ytCache?.source === 'youtube-api-v3' && item.ytMetaSource !== 'youtube-api-v3'
+      ? cachedPub || itemPub
+      : itemPub || cachedPub;
 
   return { title, creator, views, publishedTime };
 }
-

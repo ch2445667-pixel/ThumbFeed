@@ -27,7 +27,7 @@ import {
 } from '../lib/categories';
 import { extractDedupeKeys, addThumbnailsToBoard, saveCollection, getStoredCollections } from '../lib/storage';
 import { sanitizeSafeImageSrc } from '../lib/urlSafety';
-import { formatShortViews } from '../lib/formatViews';
+import { formatShortViews, formatPublishedDisplay } from '../lib/formatViews';
 import { useAuth } from '../lib/authContext';
 
 function createRandomSuffix(): string {
@@ -1704,8 +1704,8 @@ export const AddModal: React.FC<AddModalProps> = ({
             const det = detailsMap[match.id];
             let title = det?.title || 'YouTube Thumbnail';
             let creator = det?.creator || 'YouTube Creator';
-            let views = det?.views || '';
-            let publishedTime = det?.publishedTime || '';
+            const views = det?.views ? (formatShortViews(det.views) || det.views) : '';
+            const publishedTime = det?.publishedTime || '';
 
             if (title === 'YouTube Thumbnail' || creator === 'YouTube Creator') {
               try {
@@ -1793,7 +1793,7 @@ export const AddModal: React.FC<AddModalProps> = ({
             niche: (chosenCategories[0] || '') as NicheCategory,
             tags: [...chosenCategories],
             boardIds: [...selectedBoardIds],
-            views: it.views || '',
+            views: it.views ? (formatShortViews(it.views) || it.views) : '',
             publishedTime: it.publishedTime || '',
             selected: true
           });
@@ -1966,6 +1966,7 @@ export const AddModal: React.FC<AddModalProps> = ({
       const smallMap = new Map<string, string | undefined>();
       const dimsMap = new Map<string, { width?: number; height?: number }>();
       const colorMap = new Map<string, string[]>();
+      const metaMap = new Map<string, { title?: string; creator?: string; views?: string; publishedTime?: string; ytMetaSource?: 'youtube-api-v3' | 'scrape'; ytMetaUpdatedAt?: string }>();
       const confirmedUploadedKeys = new Set<string>();
       let firstWarning = '';
       let firstError = '';
@@ -2012,6 +2013,17 @@ export const AddModal: React.FC<AddModalProps> = ({
               if (key2) colorMap.set(key2, it.colors);
               if (key3) colorMap.set(key3, it.colors);
             }
+            const enrichedMeta = {
+              title: it.title,
+              creator: it.creator,
+              views: it.viewsEstimate || it.views,
+              publishedTime: it.publishedTime,
+              ytMetaSource: it.ytMetaSource,
+              ytMetaUpdatedAt: it.ytMetaUpdatedAt,
+            };
+            if (key1) metaMap.set(key1, enrichedMeta);
+            if (key2) metaMap.set(key2, enrichedMeta);
+            if (key3) metaMap.set(key3, enrichedMeta);
           });
         }
         if (!firstWarning && Array.isArray(resData?.warnings) && resData.warnings[0]) {
@@ -2156,15 +2168,21 @@ export const AddModal: React.FC<AddModalProps> = ({
           const r2Url = (vId ? map.get(vId) : null) || map.get(origId) || map.get(item.id) || item.imageUrl;
           const smallUrl = (vId ? smallMap.get(vId) : null) || smallMap.get(origId) || smallMap.get(item.id);
           const dims = (vId ? dimsMap.get(vId) : null) || dimsMap.get(origId) || dimsMap.get(item.id);
+          const enriched = (vId ? metaMap.get(vId) : null) || metaMap.get(origId) || metaMap.get(item.id);
+          const rawResolvedViews = enriched?.views || uniqueItems[idx]?.views || item.viewsEstimate;
           return {
             ...item,
+            title: enriched?.title || item.title,
+            creator: enriched?.creator || item.creator,
             imageUrl: r2Url,
             thumbSmallUrl: smallUrl,
             width: dims?.width ?? item.width,
             height: dims?.height ?? item.height,
             colors: (vId ? colorMap.get(vId) : null) ?? colorMap.get(origId) ?? colorMap.get(item.id) ?? [],
-            viewsEstimate: uniqueItems[idx]?.views || item.viewsEstimate,
-            publishedTime: uniqueItems[idx]?.publishedTime || item.publishedTime
+            viewsEstimate: rawResolvedViews ? (formatShortViews(rawResolvedViews) || rawResolvedViews) : undefined,
+            publishedTime: enriched?.publishedTime || uniqueItems[idx]?.publishedTime || item.publishedTime,
+            ytMetaSource: enriched?.ytMetaSource,
+            ytMetaUpdatedAt: enriched?.ytMetaUpdatedAt,
           } as ThumbnailItem;
         })
         .filter((it): it is ThumbnailItem => it !== null);
@@ -3060,6 +3078,9 @@ export const AddModal: React.FC<AddModalProps> = ({
                     {youtubeItems.map((item, index) => {
                       const isSelected = item.selected !== false;
                       const formattedViews = item.views ? formatShortViews(item.views) : '';
+                      const publishedInfo = item.publishedTime
+                        ? formatPublishedDisplay(item.publishedTime, undefined, { isClient: true })
+                        : { text: '', tooltip: '' };
                       return (
                         <div
                           key={item.id}
@@ -3131,9 +3152,14 @@ export const AddModal: React.FC<AddModalProps> = ({
                                 placeholder="Channel Name"
                                 className="flex-1 min-w-0 px-2 py-1 bg-[#090a0d] border border-white/[0.08] rounded-[8px] text-[11px] text-white/85 placeholder:text-white/30 focus:outline-none focus:border-white/25"
                               />
-                              {formattedViews && (
-                                <span className="tabular shrink-0 text-white/55">
-                                  {formattedViews}
+                              {(formattedViews || publishedInfo.text) && (
+                                <span
+                                  title={publishedInfo.tooltip || undefined}
+                                  className="tabular shrink-0 text-white/55"
+                                >
+                                  {[formattedViews ? `${formattedViews} views` : '', publishedInfo.text]
+                                    .filter(Boolean)
+                                    .join(' · ')}
                                 </span>
                               )}
                             </div>

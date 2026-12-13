@@ -892,6 +892,7 @@ export default function HomePage() {
         onUpdatePinterestPreferences={pinterest.updatePreferences}
         onSyncPinterestNow={() => void pinterest.runProgressiveSync({ force: true })}
         openPinterestSettingsNonce={openPinterestSettingsNonce}
+        onYouTubeSynced={invalidateGallery}
       />
 
       {/* Floating Right Main Workspace Glass Pane */}

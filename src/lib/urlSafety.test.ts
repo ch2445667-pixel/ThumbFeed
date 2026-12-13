@@ -4,6 +4,7 @@ import {
   isPrivateOrLoopbackHostname,
   isSafeExternalHttpUrl,
   isSafeYouTubeUrl,
+  isSafeYouTubeDataApiUrl,
   isSafePinterestUrl,
   sanitizeMediaKey,
   isValidR2AccountId,
@@ -47,6 +48,11 @@ describe('urlSafety SSRF protections', () => {
     assert.equal(isSafePinterestUrl('https://i.pinimg.com/736x/ab/cd/ef.jpg'), true);
     assert.equal(isSafePinterestUrl('http://127.0.0.1/pin/123'), false);
     assert.equal(isSafePinterestUrl('https://attacker.com/pinterest.com'), false);
+
+    assert.equal(isSafeYouTubeDataApiUrl('https://www.googleapis.com/youtube/v3/videos?part=statistics&id=abc'), true);
+    assert.equal(isSafeYouTubeDataApiUrl('http://www.googleapis.com/youtube/v3/videos'), false);
+    assert.equal(isSafeYouTubeDataApiUrl('https://www.googleapis.com/drive/v3/files'), false);
+    assert.equal(isSafeYouTubeDataApiUrl('https://evil.com/youtube/v3/videos'), false);
   });
 });
 

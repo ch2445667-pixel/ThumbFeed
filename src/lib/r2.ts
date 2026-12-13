@@ -24,6 +24,8 @@ export const R2_APP_DATA = {
   MCP_OAUTH_CLIENTS: '_app_data/mcp/oauth-clients.json',
   MCP_OAUTH_CODES: '_app_data/mcp/oauth-codes.json',
   MCP_OAUTH_GRANTS: '_app_data/mcp/oauth-grants.json',
+  YOUTUBE_CONFIG: '_app_data/youtube/config.json',
+  YOUTUBE_ENCRYPTION_KEY: '_app_data/youtube/encryption-key.json',
 };
 
 export interface R2Config {

@@ -138,6 +138,20 @@ export function isSafeYouTubeUrl(rawUrl: string): boolean {
   return isAllowedDomainUrl(rawUrl, YOUTUBE_HOSTS);
 }
 
+export function isSafeYouTubeDataApiUrl(rawUrl: string): boolean {
+  if (!isSafeExternalHttpUrl(rawUrl)) return false;
+  try {
+    const parsed = new URL(rawUrl.trim());
+    return (
+      parsed.protocol === 'https:' &&
+      parsed.hostname.toLowerCase() === 'www.googleapis.com' &&
+      parsed.pathname.startsWith('/youtube/v3/')
+    );
+  } catch {
+    return false;
+  }
+}
+
 export function isSafePinterestUrl(rawUrl: string): boolean {
   if (!isSafeExternalHttpUrl(rawUrl)) return false;
   try {

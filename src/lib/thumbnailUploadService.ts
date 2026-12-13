@@ -7,6 +7,13 @@ import { saveGalleryItems, invalidateGalleryCache } from './galleryService';
 import { ThumbnailItem } from './types';
 import { isSafeExternalHttpUrl } from './urlSafety';
 import { safeExternalFetch, readResponseBufferWithLimit } from './ssrfFetch';
+import { fetchYouTubeVideoDetailsBatch, YouTubeVideoDetail } from './extractorsService';
+import { formatShortViews, formatPublishedExactDate } from './formatViews';
+import {
+  getYouTubeVideoIdFromItem,
+  isPlaceholderCreator,
+  isPlaceholderTitle,
+} from './youtubeMetadataCache';
 
 export const MAX_UPLOAD_IMAGE_BYTES = 15 * 1024 * 1024;
 export const MAX_MCP_UPLOAD_IMAGE_BYTES = 10 * 1024 * 1024;
@@ -241,6 +248,45 @@ export async function processAndUploadThumbnails(
   const uploadedR2Keys: string[] = [];
   const warnings: string[] = [];
 
+  // Enrich any YouTube upload items missing real views, upload date, title, or creator
+  const ytDetailsById: Record<string, YouTubeVideoDetail> = {};
+  const ytIdsToEnrich = Array.from(
+    new Set(
+      validatedItems
+        .map((item) => {
+          const isPoster =
+            item.kind === 'poster' ||
+            Boolean(item.id?.startsWith('poster-')) ||
+            item.niche === 'Cinema';
+          if (isPoster) return null;
+          const vid =
+            item.videoId ||
+            getYouTubeVideoIdFromItem({
+              id: item.id,
+              kind: item.kind,
+              imageUrl: item.imageUrl,
+              sourceUrl: item.sourceUrl,
+            });
+          if (!vid) return null;
+          const missingViews = !(item.views || item.viewsEstimate || '').trim();
+          const missingDate = !(item.publishedTime || '').trim();
+          const weakMeta = isPlaceholderTitle(item.title) || isPlaceholderCreator(item.creator);
+          return missingViews || missingDate || weakMeta ? vid : null;
+        })
+        .filter((v): v is string => Boolean(v))
+    )
+  );
+
+  for (let i = 0; i < ytIdsToEnrich.length; i += 50) {
+    const batch = ytIdsToEnrich.slice(i, i + 50);
+    try {
+      const fetched = await fetchYouTubeVideoDetailsBatch(batch);
+      Object.assign(ytDetailsById, fetched);
+    } catch {
+      // Fallback gracefully when YouTube metadata fetch fails
+    }
+  }
+
   const CONCURRENCY = 4;
   for (let i = 0; i < validatedItems.length; i += CONCURRENCY) {
     const chunk = validatedItems.slice(i, i + CONCURRENCY);
@@ -329,29 +375,77 @@ export async function processAndUploadThumbnails(
             return;
           }
 
+          const matchedYtId = !isPoster
+            ? item.videoId ||
+              getYouTubeVideoIdFromItem({
+                id: item.id,
+                kind: item.kind,
+                imageUrl: item.imageUrl,
+                sourceUrl: item.sourceUrl,
+              }) ||
+              undefined
+            : undefined;
+          const ytDetail = matchedYtId ? ytDetailsById[matchedYtId] : undefined;
+
+          const resolvedTitle =
+            !isPlaceholderTitle(item.title)
+              ? item.title
+              : ytDetail?.title && !isPlaceholderTitle(ytDetail.title)
+                ? ytDetail.title
+                : item.title || (isPoster ? 'Movie Poster' : 'Thumbnail');
+
+          const resolvedCreator =
+            !isPlaceholderCreator(item.creator)
+              ? item.creator!
+              : ytDetail?.creator && !isPlaceholderCreator(ytDetail.creator)
+                ? ytDetail.creator
+                : item.creator || (isPoster ? 'Cinema' : 'YouTube Creator');
+
+          const rawViews =
+            (ytDetail?.source === 'youtube-api-v3' && ytDetail.views) ||
+            item.views ||
+            item.viewsEstimate ||
+            ytDetail?.views ||
+            '';
+          const viewsValue = rawViews
+            ? formatShortViews(rawViews) || rawViews.trim().slice(0, 32)
+            : undefined;
+
+          const resolvedPublishedTime =
+            ((ytDetail?.source === 'youtube-api-v3' && ytDetail.publishedTime) ||
+              item.publishedTime ||
+              ytDetail?.publishedTime ||
+              '').trim() || undefined;
+
           const assignedId = isPoster
             ? item.id && item.id.startsWith('poster-')
               ? item.id
               : `poster-${randSuffix}`
-            : item.videoId
-              ? `thumb-yt-${item.videoId}`
+            : matchedYtId
+              ? `thumb-yt-${matchedYtId}`
               : item.id || `thumb-${randSuffix}`;
 
-          const viewsValue = item.views || item.viewsEstimate || undefined;
+          const formattedNoteDate = resolvedPublishedTime
+            ? formatPublishedExactDate(resolvedPublishedTime) || resolvedPublishedTime
+            : '';
           const baseNote = isPoster
             ? 'Uploaded movie poster.'
-            : item.publishedTime
-              ? `Published: ${item.publishedTime}`
+            : formattedNoteDate
+              ? `Published: ${formattedNoteDate}`
               : '';
           const notes = withDimensions(baseNote, dimensions?.width, dimensions?.height);
           const safeSource =
-            item.sourceUrl && isSafeExternalHttpUrl(item.sourceUrl) ? item.sourceUrl : finalPublicUrl;
+            item.sourceUrl && isSafeExternalHttpUrl(item.sourceUrl)
+              ? item.sourceUrl
+              : matchedYtId
+                ? `https://www.youtube.com/watch?v=${matchedYtId}`
+                : finalPublicUrl;
 
           const record: ThumbnailItem = {
             id: assignedId,
             kind: isPoster ? 'poster' : 'thumbnail',
-            title: item.title || (isPoster ? 'Movie Poster' : 'Thumbnail'),
-            creator: item.creator || (isPoster ? 'Cinema' : 'YouTube Creator'),
+            title: resolvedTitle,
+            creator: resolvedCreator,
             imageUrl: finalPublicUrl,
             sourceUrl: safeSource,
             niche: isPoster ? 'Cinema' : item.niche || '',
@@ -372,6 +466,9 @@ export async function processAndUploadThumbnails(
             height: dimensions?.height,
             ocrText: item.ocrText,
             viewsEstimate: viewsValue,
+            publishedTime: resolvedPublishedTime,
+            ytMetaSource: ytDetail?.source,
+            ytMetaUpdatedAt: ytDetail ? new Date().toISOString() : undefined,
             breakdownNotes: notes,
             source: r2Ready ? 'r2-storage' : 'upload',
             createdAt: new Date().toISOString(),
@@ -389,14 +486,17 @@ export async function processAndUploadThumbnails(
             id: assignedId,
             originalId: item.id,
             kind: isPoster ? 'poster' : 'thumbnail',
-            videoId: item.videoId,
+            videoId: matchedYtId || item.videoId,
             title: record.title,
             creator: record.creator,
             sourceUrl: record.sourceUrl,
             niche: record.niche,
             tags: record.tags,
             views: viewsValue,
-            publishedTime: item.publishedTime,
+            viewsEstimate: viewsValue,
+            publishedTime: resolvedPublishedTime,
+            ytMetaSource: record.ytMetaSource,
+            ytMetaUpdatedAt: record.ytMetaUpdatedAt,
             source: record.source,
             uploadedToBucket: uploadSuccess,
             imageUrl: finalPublicUrl,

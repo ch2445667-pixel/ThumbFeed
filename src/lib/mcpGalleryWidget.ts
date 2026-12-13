@@ -1,5 +1,13 @@
 export const THUMBFEED_GALLERY_RESOURCE_URI = 'ui://widget/thumbfeed-gallery.html';
 
+/**
+ * ChatGPT renders tool widgets only from a resource with this MIME type
+ * (OpenAI Apps SDK / Skybridge). MCP Apps hosts such as Claude use
+ * RESOURCE_MIME_TYPE instead, so we publish the same HTML under both URIs.
+ */
+export const CHATGPT_GALLERY_RESOURCE_URI = 'ui://widget/thumbfeed-gallery-chatgpt.html';
+export const CHATGPT_WIDGET_MIME = 'text/html+skybridge';
+
 export interface GalleryWidgetCspDomains {
   resourceDomains: string[];
   connectDomains: string[];

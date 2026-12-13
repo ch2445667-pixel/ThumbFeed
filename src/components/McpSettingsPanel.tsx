@@ -112,7 +112,7 @@ function formatDateTime(iso?: string | null): string {
 
 export const McpSettingsPanel: React.FC<McpSettingsPanelProps> = ({ isActive }) => {
   const { user, getIdToken } = useAuth();
-  const [subTab, setSubTab] = useState<McpSubTab>('oauth');
+  const [subTab, setSubTab] = useState<McpSubTab>('connect');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -870,11 +870,11 @@ export const McpSettingsPanel: React.FC<McpSettingsPanelProps> = ({ isActive }) 
                   {meta?.settings.enabled ? 'Available' : 'Disabled'}
                 </span>
                 <span className="text-[10px] font-mono text-white/50">
-                  {meta?.health.toolCount || 24} tools • Streamable HTTP
+                  {meta?.health.toolCount || meta?.tools.length || 28} tools • Streamable HTTP
                 </span>
               </div>
               <p className="text-[10.5px] text-white/55 mt-0.5 leading-snug">
-                Connect Freebuff, ChatGPT, Claude.ai (OAuth 2.1 + PKCE), Cursor, Windsurf, n8n, or CLI agents.
+                Let an AI app you choose read and search your thumbnails. Start with Connect apps. Use the switch to turn it off.
               </p>
             </div>
           </div>
@@ -948,6 +948,39 @@ export const McpSettingsPanel: React.FC<McpSettingsPanelProps> = ({ isActive }) 
             </div>
           )}
         </div>
+      </section>
+
+      {/* Plain-language quick start for non-technical users */}
+      <section className="rounded-[14px] border border-white/[0.10] bg-white/[0.035] p-3.5 space-y-2">
+        <div className="flex items-center gap-2">
+          <Zap className="w-4 h-4 text-amber-300" />
+          <span className="text-xs font-semibold text-white">What this does</span>
+        </div>
+        <p className="text-[11px] text-white/70 leading-relaxed">
+          It lets an AI app you choose work with your thumbnail library. The app can search, describe, and show
+          thumbnails in the chat. It can add or edit thumbnails only if you allow that. You can turn it off at any time.
+        </p>
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-1.5">
+          {[
+            { n: '1', t: 'Turn it on', d: 'Use the switch above.' },
+            { n: '2', t: 'Connect an app', d: 'Open Connect apps and pick yours.' },
+            { n: '3', t: 'Approve access', d: 'Sign in and allow only the actions you want.' },
+          ].map((step) => (
+            <div
+              key={step.n}
+              className="rounded-[10px] border border-white/[0.08] bg-white/[0.025] px-2.5 py-2"
+            >
+              <div className="text-[10px] font-semibold text-emerald-300">Step {step.n}</div>
+              <div className="text-[11px] text-white">{step.t}</div>
+              <div className="text-[10px] text-white/50 leading-snug">{step.d}</div>
+            </div>
+          ))}
+        </div>
+        <p className="text-[10px] text-white/45 leading-snug">
+          {meta?.settings.allowPublicReadOnly
+            ? 'Right now, anyone with the link can read public previews. Keys and apps below can do more.'
+            : 'Right now, an app must sign in or use a key before it can read anything.'}
+        </p>
       </section>
 
       {/* One-time Secret Banner */}
@@ -1054,9 +1087,9 @@ export const McpSettingsPanel: React.FC<McpSettingsPanelProps> = ({ isActive }) 
       {/* Sub-navigation Tabs */}
       <div className="grid grid-cols-2 sm:grid-cols-5 gap-1 p-1 rounded-[12px] glass-input">
         {[
-          { id: 'oauth' as McpSubTab, label: 'OAuth', icon: ShieldCheck },
-          { id: 'keys' as McpSubTab, label: 'API Keys', icon: KeyRound },
-          { id: 'connect' as McpSubTab, label: 'CLI & Test', icon: Terminal },
+          { id: 'connect' as McpSubTab, label: 'Connect apps', icon: Link2 },
+          { id: 'keys' as McpSubTab, label: 'Access keys', icon: KeyRound },
+          { id: 'oauth' as McpSubTab, label: 'Advanced', icon: ShieldCheck },
           { id: 'tools' as McpSubTab, label: 'Tools', icon: Wrench },
           { id: 'logs' as McpSubTab, label: 'Activity', icon: Activity },
         ].map((tab) => {

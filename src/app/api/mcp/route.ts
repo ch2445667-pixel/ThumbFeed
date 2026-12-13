@@ -381,7 +381,10 @@ export async function POST(req: NextRequest) {
       const response = await transport.handleRequest(transportReq);
       const headers = new Headers(response.headers);
       headers.set('Cache-Control', 'no-store');
-      headers.set('Mcp-Protocol-Version', MCP_PROTOCOL_VERSION);
+      // Echo the client's negotiated version when it sends one, so newer clients
+      // are not pinned to this server's constant.
+      const requestedProtocol = (req.headers.get('mcp-protocol-version') || '').trim();
+      headers.set('Mcp-Protocol-Version', requestedProtocol || MCP_PROTOCOL_VERSION);
       for (const [k, v] of Object.entries(buildMcpCorsHeaders(req))) {
         headers.set(k, v);
       }

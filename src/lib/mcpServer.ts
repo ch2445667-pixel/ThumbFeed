@@ -54,6 +54,8 @@ import { buildSignedMediaPath, buildSignedMediaPreviewPath } from './mcpMediaTok
 import {
   buildGalleryWidgetCsp,
   buildThumbFeedGalleryWidgetHtml,
+  CHATGPT_GALLERY_RESOURCE_URI,
+  CHATGPT_WIDGET_MIME,
   THUMBFEED_GALLERY_RESOURCE_URI,
 } from './mcpGalleryWidget';
 import { recordMcpAuditLog, updateMcpSettings } from './mcpStore';
@@ -295,11 +297,33 @@ function formatToolJson(data: unknown): CallToolResult {
   };
 }
 
+/**
+ * Compact JSON for list results. Indentation can add 20-30% to the tokens a
+ * list tool spends, and no model needs it.
+ */
+function formatToolJsonCompact(data: unknown): CallToolResult {
+  return {
+    content: [{ type: 'text' as const, text: JSON.stringify(data) }],
+  };
+}
+
 function formatToolError(message: string): CallToolResult {
   return {
     isError: true,
     content: [{ type: 'text' as const, text: message }],
   };
+}
+
+function notFoundThumbnail(id: string): CallToolResult {
+  return formatToolError(
+    `Thumbnail "${id}" was not found. Use search_thumbnails with a keyword, or list_thumbnails, to get a valid ID.`
+  );
+}
+
+function notFoundCollection(id: string): CallToolResult {
+  return formatToolError(
+    `Collection "${id}" was not found. Call list_collections to get the IDs this connection can use.`
+  );
 }
 
 const PREVIEW_URL_TTL_SECONDS = 4 * 60 * 60; // 4 hours
@@ -358,34 +382,44 @@ function resolveAccessibleUrls(item: ThumbnailItem, ctx: McpAuthContext) {
   };
 }
 
-function sanitizeThumbnailForAgent(item: ThumbnailItem, ctx: McpAuthContext) {
+function sanitizeThumbnailForAgent(
+  item: ThumbnailItem,
+  ctx: McpAuthContext,
+  concise = false
+) {
   const urls = resolveAccessibleUrls(item, ctx);
-  return {
+  const base = {
     id: item.id,
     kind: item.kind || 'thumbnail',
     title: item.title,
     creator: item.creator,
     niche: item.niche,
     styles: item.styles || [],
-    tags: item.tags || [],
-    colors: item.colors || [],
+    tags: (item.tags || []).slice(0, concise ? 8 : 30),
+    colors: (item.colors || []).slice(0, concise ? 4 : 10),
     width: item.width,
     height: item.height,
+    viewsEstimate: item.viewsEstimate,
+    thumbFeedUrl: buildThumbFeedItemUrl(ctx.originUrl, item.id),
+    isFavorite: Boolean(item.isFavorite),
+    ...(urls.previewUrl ? { previewUrl: urls.previewUrl } : {}),
+    ...(urls.originalImageUrl ? { originalImageUrl: urls.originalImageUrl } : {}),
+  };
+
+  if (concise) return base;
+
+  return {
+    ...base,
     ocrText: item.ocrText,
     emotion: item.emotion,
     breakdownNotes: item.breakdownNotes,
-    viewsEstimate: item.viewsEstimate,
     publishedTime: item.publishedTime,
     source: item.source,
     sourceUrl: isSafeExternalHttpUrl(item.sourceUrl || '') ? item.sourceUrl : undefined,
-    thumbFeedUrl: buildThumbFeedItemUrl(ctx.originUrl, item.id),
-    isFavorite: Boolean(item.isFavorite),
     likesCount: item.likesCount ?? 0,
     createdAt: item.createdAt,
     updatedAt: item.updatedAt,
-    ...(urls.previewUrl ? { previewUrl: urls.previewUrl } : {}),
     ...(urls.previewFallbackUrl ? { previewFallbackUrl: urls.previewFallbackUrl } : {}),
-    ...(urls.originalImageUrl ? { originalImageUrl: urls.originalImageUrl } : {}),
   };
 }
 
@@ -615,7 +649,7 @@ export function createThumbFeedMcpServer(ctx: McpAuthContext): McpServer {
         resources: {},
       },
       instructions:
-        'When the user asks to see, display, browse, compare, or view thumbnail inspirations in chat, first find matching items with search_thumbnails or list_thumbnails, and then call show_thumbnail_gallery (for multiple thumbnails) or show_thumbnail (for a single item) so compatible clients render the interactive ThumbFeed visual gallery directly inside the conversation. Use get_thumbnail_image or get_thumbnail_images when you need to visually analyze image pixels yourself.',
+        'ThumbFeed is a searchable library of YouTube thumbnail references. Most tasks start with search_thumbnails (when the user gives a keyword, topic, or creator) or list_thumbnails (when they only want to browse or filter). Both return compact items, total, and hasMore; send the nextPage value back to get more. To show results to the user, call show_thumbnail_gallery with 1-24 IDs (or show_thumbnail for one). Call get_thumbnail only when you need one item\'s full metadata, and get_thumbnail_image only when you must inspect the pixels yourself. Write tools need an API key or sign-in with the right permission; if a call fails with a permission error, tell the user which action is missing instead of retrying. Never invent IDs: if an ID is not found, search again.',
     }
   );
 
@@ -625,17 +659,21 @@ export function createThumbFeedMcpServer(ctx: McpAuthContext): McpServer {
     {
       title: 'List Thumbnails',
       description:
-        'Browse thumbnails and posters in the ThumbFeed library with pagination and optional filters (niche/category, visual style, color family, creator, favorites, kind, and sort order). Pass returned IDs to show_thumbnail_gallery to display them visually in chat.',
+        'Browse the library page by page with filters only (niche, style, colour family, creator, favorites, kind, sort). Use this when you have no keyword. If you have a keyword or a person to look for, use search_thumbnails instead. Returns compact items plus total and hasMore. Pass IDs to show_thumbnail_gallery to show them in chat.',
       inputSchema: {
         page: z.number().int().min(0).max(500).optional(),
         pageSize: z.number().int().min(1).max(50).optional(),
-        niche: z.string().trim().max(60).optional(),
-        style: z.string().trim().max(80).optional(),
-        colorFamily: z.string().trim().max(40).optional(),
+        niche: z.string().trim().max(60).optional().describe('Category name, for example "Gaming". Omit for all.'),
+        style: z.string().trim().max(80).optional().describe('One visual style, for example "Face Close-up".'),
+        colorFamily: z.string().trim().max(40).optional().describe('Colour family, for example "red" or "cyan".'),
         creator: z.string().trim().max(100).optional(),
         kind: z.enum(['thumbnail', 'poster']).optional(),
         favoritesOnly: z.boolean().optional(),
         sort: z.enum(['latest', 'popular', 'random']).optional(),
+        responseFormat: z
+          .enum(['concise', 'detailed'])
+          .optional()
+          .describe('concise (default) returns core fields only. detailed adds notes and OCR text.'),
       },
       annotations: { readOnlyHint: true },
     },
@@ -643,6 +681,7 @@ export function createThumbFeedMcpServer(ctx: McpAuthContext): McpServer {
       runWithAudit(ctx, 'list_thumbnails', ['thumbnails:read'], async () => {
         const page = args.page ?? 0;
         const pageSize = args.pageSize ?? 20;
+        const detailed = args.responseFormat === 'detailed';
         const res = await queryGalleryPage({
           search: '',
           niche: args.niche || 'All',
@@ -656,14 +695,16 @@ export function createThumbFeedMcpServer(ctx: McpAuthContext): McpServer {
           favoritesOnly: args.favoritesOnly,
           kind: args.kind,
         });
+        const hasMore = page * res.pageSize + res.items.length < res.total;
         return {
           summary: `Listed ${res.items.length} of ${res.total} items (page ${page})`,
-          result: formatToolJson({
+          result: formatToolJsonCompact({
             total: res.total,
             page: res.page,
             pageSize: res.pageSize,
-            nextPage: res.nextCursor !== null ? page + 1 : null,
-            items: res.items.map((it) => sanitizeThumbnailForAgent(it, ctx)),
+            hasMore,
+            nextPage: hasMore ? page + 1 : null,
+            items: res.items.map((it) => sanitizeThumbnailForAgent(it, ctx, !detailed)),
           }),
         };
       })
@@ -675,9 +716,9 @@ export function createThumbFeedMcpServer(ctx: McpAuthContext): McpServer {
     {
       title: 'Search Thumbnails',
       description:
-        'Search thumbnails by keyword across titles, tags, niches, creators, and OCR text, with optional collection, style, color, and favorites filters. Pass matching IDs to show_thumbnail_gallery to display them visually in chat.',
+        'Find thumbnails by keyword across title, tags, category, creator, and OCR text. Use this whenever the user names a topic, person, or words from a thumbnail. For plain browsing with no keyword, use list_thumbnails. Results include total and hasMore, so you can page. Pass IDs to show_thumbnail_gallery.',
       inputSchema: {
-        query: z.string().trim().max(120).optional(),
+        query: z.string().trim().max(120).optional().describe('Words to match, for example "gaming face close-up".'),
         niche: z.string().trim().max(60).optional(),
         tag: z.string().trim().max(60).optional(),
         creator: z.string().trim().max(100).optional(),
@@ -686,13 +727,17 @@ export function createThumbFeedMcpServer(ctx: McpAuthContext): McpServer {
         colorFamily: z.string().trim().max(40).optional(),
         favoritesOnly: z.boolean().optional(),
         sort: z.enum(['latest', 'popular', 'random']).optional(),
-        limit: z.number().int().min(1).max(50).optional(),
+        limit: z.number().int().min(1).max(50).optional().describe('Items per page. Default 20.'),
+        page: z.number().int().min(0).max(100).optional().describe('Zero-based page. Use nextPage from the result.'),
+        responseFormat: z.enum(['concise', 'detailed']).optional(),
       },
       annotations: { readOnlyHint: true },
     },
     async (args) =>
       runWithAudit(ctx, 'search_thumbnails', ['thumbnails:read'], async () => {
         const limit = args.limit ?? 20;
+        const page = args.page ?? 0;
+        const detailed = args.responseFormat === 'detailed';
         const effectiveNiche = args.niche || args.tag || 'All';
 
         if (args.collectionId) {
@@ -728,6 +773,18 @@ export function createThumbFeedMcpServer(ctx: McpAuthContext): McpServer {
             matched = matched.filter((it) => (it.creator || '').toLowerCase().includes(creatorNeedle));
           }
           if (args.favoritesOnly) matched = matched.filter((it) => Boolean(it.isFavorite));
+          if (args.style) {
+            const styleNeedle = args.style.toLowerCase();
+            matched = matched.filter((it) =>
+              (it.styles || []).some((s) => s.toLowerCase() === styleNeedle)
+            );
+          }
+          if (args.colorFamily) {
+            const colorNeedle = args.colorFamily.toLowerCase();
+            matched = matched.filter((it) =>
+              (it.colors || []).some((c) => c.toLowerCase().includes(colorNeedle))
+            );
+          }
           if (needle) {
             matched = matched.filter(
               (it) =>
@@ -737,14 +794,19 @@ export function createThumbFeedMcpServer(ctx: McpAuthContext): McpServer {
                 (it.tags || []).some((t) => t.toLowerCase().includes(needle))
             );
           }
-          const sliced = matched.slice(0, limit);
+          const offset = page * limit;
+          const sliced = matched.slice(offset, offset + limit);
+          const hasMore = offset + sliced.length < matched.length;
           return {
             summary: `Found ${matched.length} items in collection ${board.name}`,
-            result: formatToolJson({
+            result: formatToolJsonCompact({
               total: matched.length,
               returned: sliced.length,
+              page,
+              hasMore,
+              nextPage: hasMore ? page + 1 : null,
               collection: { id: board.id, name: board.name },
-              items: sliced.map((it) => sanitizeThumbnailForAgent(it, ctx)),
+              items: sliced.map((it) => sanitizeThumbnailForAgent(it, ctx, !detailed)),
             }),
           };
         }
@@ -756,18 +818,22 @@ export function createThumbFeedMcpServer(ctx: McpAuthContext): McpServer {
           colors: args.colorFamily ? [args.colorFamily as ColorFamily] : [],
           sort: args.sort || 'latest',
           seed: 42,
-          page: 0,
+          page,
           pageSize: limit,
           creator: args.creator,
           favoritesOnly: args.favoritesOnly,
         });
+        const hasMore = page * res.pageSize + res.items.length < res.total;
 
         return {
           summary: `Search "${args.query || ''}" matched ${res.total} items`,
-          result: formatToolJson({
+          result: formatToolJsonCompact({
             total: res.total,
             returned: res.items.length,
-            items: res.items.map((it) => sanitizeThumbnailForAgent(it, ctx)),
+            page,
+            hasMore,
+            nextPage: hasMore ? page + 1 : null,
+            items: res.items.map((it) => sanitizeThumbnailForAgent(it, ctx, !detailed)),
           }),
         };
       })
@@ -779,7 +845,7 @@ export function createThumbFeedMcpServer(ctx: McpAuthContext): McpServer {
     {
       title: 'Get Thumbnail Metadata',
       description:
-        'Retrieve full metadata for a single thumbnail by ID. Includes a short-lived originalImageUrl only if the API key has thumbnails:view_original permission.',
+        'Get one thumbnail by ID, with full metadata, tags, colours, notes, and a short-lived originalImageUrl when the key allows it. Use this when you already have an ID. For the image pixels use get_thumbnail_image. For a visual card in chat use show_thumbnail.',
       inputSchema: {
         id: z.string().trim().min(1).max(160),
       },
@@ -792,7 +858,7 @@ export function createThumbFeedMcpServer(ctx: McpAuthContext): McpServer {
           return {
             affectedIds: [args.id],
             summary: `Thumbnail ${args.id} not found`,
-            result: formatToolError(`Thumbnail "${args.id}" was not found.`),
+            result: notFoundThumbnail(args.id),
           };
         }
         return {
@@ -811,7 +877,7 @@ export function createThumbFeedMcpServer(ctx: McpAuthContext): McpServer {
     {
       title: 'Get Thumbnail Image for Visual Analysis',
       description:
-        'Retrieve the actual image bytes as an MCP image content block so multimodal AI agents can visually inspect composition, text, and colors. Defaults to a lightweight 640px JPEG preview (compatible across all clients) and supports format="webp"|"jpeg"|"png"|"auto" and quality="original" (requires thumbnails:view_original).',
+        'Return the image bytes so you can inspect composition, text, and colours yourself. Defaults to a light 640px JPEG preview. quality="original" needs thumbnails:view_original and is capped at 2MB. Do not use this to show an image to the user; use show_thumbnail_gallery or show_thumbnail for that, which cost fewer tokens.',
       inputSchema: {
         id: z.string().trim().min(1).max(160),
         quality: z.enum(['preview', 'original']).optional(),
@@ -843,7 +909,7 @@ export function createThumbFeedMcpServer(ctx: McpAuthContext): McpServer {
         if (!item) {
           return {
             affectedIds: [args.id],
-            result: formatToolError(`Thumbnail "${args.id}" was not found.`),
+            result: notFoundThumbnail(args.id),
           };
         }
 
@@ -859,6 +925,7 @@ export function createThumbFeedMcpServer(ctx: McpAuthContext): McpServer {
           quality,
           format,
           maxPreviewDimension: 640,
+          maxOriginalBytes: 2 * 1024 * 1024,
         });
 
         const deliveredWidth = converted.width ?? item.width;
@@ -1041,7 +1108,7 @@ export function createThumbFeedMcpServer(ctx: McpAuthContext): McpServer {
         isFavorite: z.boolean().optional(),
         collectionId: z.string().trim().max(128).optional(),
       },
-      annotations: { destructiveHint: false },
+      annotations: { destructiveHint: false, idempotentHint: false, openWorldHint: true },
     },
     async (args) => {
       const required: McpPermission[] = args.collectionId
@@ -1154,7 +1221,7 @@ export function createThumbFeedMcpServer(ctx: McpAuthContext): McpServer {
     {
       title: 'Edit Thumbnail Metadata',
       description:
-        'Update metadata for an existing thumbnail by ID: title, creator, niche/category, tags, visual styles, viewsEstimate, ocrText, breakdownNotes, emotion, or isFavorite.',
+        'Change metadata on one existing thumbnail. Pass only the fields you want to change. Get the ID from search_thumbnails or list_thumbnails first. This does not change the image; use upload_thumbnail for a new item.',
       inputSchema: {
         id: z.string().trim().min(1).max(160),
         title: z.string().trim().min(1).max(180).optional(),
@@ -1168,6 +1235,7 @@ export function createThumbFeedMcpServer(ctx: McpAuthContext): McpServer {
         emotion: z.enum(['Shocked', 'Intense', 'Curious', 'Happy', 'Mysterious', 'Urgent', 'Confident']).nullable().optional(),
         isFavorite: z.boolean().optional(),
       },
+      annotations: { destructiveHint: false, idempotentHint: true },
     },
     async (args) =>
       runWithAudit(ctx, 'update_thumbnail', ['thumbnails:edit'], async () => {
@@ -1190,7 +1258,9 @@ export function createThumbFeedMcpServer(ctx: McpAuthContext): McpServer {
         if (!updated) {
           return {
             affectedIds: [args.id],
-            result: formatToolError(`Thumbnail "${args.id}" not found or no valid updates provided.`),
+            result: formatToolError(
+              `Thumbnail "${args.id}" was not updated. Either the ID does not exist or no field changed. Call search_thumbnails to confirm the ID, then pass at least one field.`
+            ),
           };
         }
 
@@ -1215,6 +1285,7 @@ export function createThumbFeedMcpServer(ctx: McpAuthContext): McpServer {
         ids: z.array(z.string().trim().min(1).max(160)).min(1).max(50),
         isFavorite: z.boolean(),
       },
+      annotations: { destructiveHint: false, idempotentHint: true },
     },
     async (args) => {
       const required: McpPermission[] =
@@ -1253,6 +1324,7 @@ export function createThumbFeedMcpServer(ctx: McpAuthContext): McpServer {
         addToCollectionId: z.string().trim().max(128).optional(),
         removeFromCollectionId: z.string().trim().max(128).optional(),
       },
+      annotations: { destructiveHint: false, idempotentHint: false },
     },
     async (args) => {
       const hasMetadataChange =
@@ -1339,6 +1411,7 @@ export function createThumbFeedMcpServer(ctx: McpAuthContext): McpServer {
       inputSchema: {
         ids: z.array(z.string().trim().min(1).max(160)).min(1).max(50),
       },
+      annotations: { destructiveHint: true, idempotentHint: true },
     },
     async (args) => {
       const required: McpPermission[] =
@@ -1371,6 +1444,7 @@ export function createThumbFeedMcpServer(ctx: McpAuthContext): McpServer {
       description: 'List thumbnails currently stored in Trash along with when and by whom they were trashed.',
       inputSchema: {
         limit: z.number().int().min(1).max(100).optional(),
+        offset: z.number().int().min(0).max(10000).optional().describe('Items to skip. Default 0.'),
       },
       annotations: { readOnlyHint: true },
     },
@@ -1378,12 +1452,17 @@ export function createThumbFeedMcpServer(ctx: McpAuthContext): McpServer {
       runWithAudit(ctx, 'list_trash', ['thumbnails:read'], async () => {
         const items = await getTrashedThumbnails();
         const limit = args.limit ?? 50;
-        const sliced = items.slice(0, limit);
+        const offset = args.offset ?? 0;
+        const sliced = items.slice(offset, offset + limit);
+        const hasMore = offset + sliced.length < items.length;
         return {
           summary: `Listed ${sliced.length} of ${items.length} trashed items`,
-          result: formatToolJson({
+          result: formatToolJsonCompact({
             total: items.length,
             returned: sliced.length,
+            offset,
+            hasMore,
+            nextOffset: hasMore ? offset + sliced.length : null,
             items: sliced.map((i) => ({
               id: i.id,
               title: i.title,
@@ -1406,6 +1485,7 @@ export function createThumbFeedMcpServer(ctx: McpAuthContext): McpServer {
       inputSchema: {
         ids: z.array(z.string().trim().min(1).max(160)).min(1).max(50),
       },
+      annotations: { destructiveHint: false, idempotentHint: true },
     },
     async (args) => {
       const required: McpPermission[] =
@@ -1484,7 +1564,8 @@ export function createThumbFeedMcpServer(ctx: McpAuthContext): McpServer {
         'View a collection/board and its thumbnail items. Pass returned IDs to show_thumbnail_gallery to render the board visually in chat.',
       inputSchema: {
         collectionId: z.string().trim().min(1).max(128),
-        limit: z.number().int().min(1).max(100).optional(),
+        limit: z.number().int().min(1).max(100).optional().describe('Items per page. Default 50.'),
+        page: z.number().int().min(0).max(100).optional().describe('Zero-based page. Use nextPage from the result.'),
       },
       annotations: { readOnlyHint: true },
     },
@@ -1495,16 +1576,20 @@ export function createThumbFeedMcpServer(ctx: McpAuthContext): McpServer {
         if (!board) {
           return {
             affectedIds: [args.collectionId],
-            result: formatToolError(`Collection "${args.collectionId}" was not found.`),
+            result: notFoundCollection(args.collectionId),
           };
         }
         const limit = args.limit ?? 50;
-        const resolved = await getGalleryItemsByIds(board.thumbnailIds.slice(0, limit));
+        const page = args.page ?? 0;
+        const offset = page * limit;
+        const pageIds = board.thumbnailIds.slice(offset, offset + limit);
+        const resolved = await getGalleryItemsByIds(pageIds);
+        const hasMore = offset + pageIds.length < board.thumbnailIds.length;
 
         return {
           affectedIds: [board.id],
-          summary: `Loaded collection "${board.name}" (${resolved.length} items)`,
-          result: formatToolJson({
+          summary: `Loaded collection "${board.name}" (${resolved.length} items, page ${page})`,
+          result: formatToolJsonCompact({
             collection: {
               id: board.id,
               name: board.name,
@@ -1513,7 +1598,10 @@ export function createThumbFeedMcpServer(ctx: McpAuthContext): McpServer {
               totalItems: board.thumbnailIds.length,
               createdAt: board.createdAt,
             },
-            items: resolved.map((it) => sanitizeThumbnailForAgent(it, ctx)),
+            page,
+            hasMore,
+            nextPage: hasMore ? page + 1 : null,
+            items: resolved.map((it) => sanitizeThumbnailForAgent(it, ctx, true)),
           }),
         };
       })
@@ -1586,6 +1674,7 @@ export function createThumbFeedMcpServer(ctx: McpAuthContext): McpServer {
       inputSchema: {
         collectionId: z.string().trim().min(1).max(128),
       },
+      annotations: { destructiveHint: true, idempotentHint: true },
     },
     async (args) =>
       runWithAudit(ctx, 'delete_collection', ['collections:manage'], async () => {
@@ -1615,14 +1704,19 @@ export function createThumbFeedMcpServer(ctx: McpAuthContext): McpServer {
         collectionId: z.string().trim().min(1).max(128),
         action: z.enum(['add', 'remove', 'set', 'move_from']),
         thumbnailIds: z.array(z.string().trim().min(1).max(160)).min(1).max(200),
-        sourceCollectionId: z.string().trim().max(128).optional(),
+        sourceCollectionId: z.string().trim().max(128).optional().describe('Required only when action is move_from.'),
       },
+      annotations: { destructiveHint: false, idempotentHint: false },
     },
     async (args) => {
-      const required: McpPermission[] =
-        args.thumbnailIds.length > 10 && ctx.ownerIsAdmin
-          ? ['collections:manage']
-          : ['collections:manage'];
+      if (args.action === 'move_from' && !args.sourceCollectionId) {
+        return runWithAudit(ctx, 'organize_collection_thumbnails', ['collections:manage'], async () => ({
+          result: formatToolError(
+            'action="move_from" needs sourceCollectionId. Call list_collections to get board IDs.'
+          ),
+        }));
+      }
+      const required: McpPermission[] = ['collections:manage'];
       return runWithAudit(ctx, 'organize_collection_thumbnails', required, async () => {
         const res = await organizeBoardThumbnails(ctx.ownerUid, ctx.ownerEmail, {
           boardId: args.collectionId,
@@ -1668,8 +1762,15 @@ export function createThumbFeedMcpServer(ctx: McpAuthContext): McpServer {
     },
     async (args) => {
       const required: McpPermission[] =
-        args.action === 'list' ? ['thumbnails:read'] : ['tags_categories:manage'];
+        args.action === 'list' || isPublic ? ['thumbnails:read'] : ['tags_categories:manage'];
       return runWithAudit(ctx, 'manage_categories', required, async () => {
+        if (isPublic && args.action !== 'list') {
+          return {
+            result: formatToolError(
+              'Changing categories needs an API key or OAuth sign-in. This connection can only list categories.'
+            ),
+          };
+        }
         if (args.action === 'list') {
           const [{ categories }, { facets }] = await Promise.all([
             getCategoriesCached(),
@@ -1951,7 +2052,7 @@ export function createThumbFeedMcpServer(ctx: McpAuthContext): McpServer {
     {
       title: 'ThumbFeed Interactive Gallery',
       description:
-        'Interactive thumbnail gallery and detail preview UI for rendering ThumbFeed results inside MCP Apps hosts such as ChatGPT.',
+        'Interactive thumbnail gallery and detail preview UI for MCP Apps hosts such as Claude.',
       mimeType: RESOURCE_MIME_TYPE,
       _meta: widgetMeta,
     },
@@ -1967,13 +2068,41 @@ export function createThumbFeedMcpServer(ctx: McpAuthContext): McpServer {
     })
   );
 
+  // ChatGPT only renders a widget when the template resource uses the Skybridge
+  // MIME type. Same HTML, separate URI.
+  server.registerResource(
+    'thumbfeed-gallery-chatgpt',
+    CHATGPT_GALLERY_RESOURCE_URI,
+    {
+      title: 'ThumbFeed Interactive Gallery (ChatGPT)',
+      description:
+        'Interactive thumbnail gallery for ChatGPT apps. Renders ThumbFeed results inside the conversation.',
+      mimeType: CHATGPT_WIDGET_MIME,
+      _meta: widgetMeta,
+    },
+    async () => ({
+      contents: [
+        {
+          uri: CHATGPT_GALLERY_RESOURCE_URI,
+          mimeType: CHATGPT_WIDGET_MIME,
+          text: buildThumbFeedGalleryWidgetHtml(),
+          _meta: widgetMeta,
+        },
+      ],
+    })
+  );
+
   const galleryToolUiMeta = {
     ui: {
       resourceUri: THUMBFEED_GALLERY_RESOURCE_URI,
       visibility: ['model', 'app'] as Array<'model' | 'app'>,
     },
-    'openai/outputTemplate': THUMBFEED_GALLERY_RESOURCE_URI,
+    'openai/outputTemplate': CHATGPT_GALLERY_RESOURCE_URI,
     'openai/widgetAccessible': true,
+    'openai/widgetDescription':
+      'Shows ThumbFeed thumbnail images as a gallery. Users can open one for details.',
+    'openai/toolInvocation/invoking': 'Loading thumbnails…',
+    'openai/toolInvocation/invoked': 'Thumbnails ready',
   };
 
   // 25. show_thumbnail_gallery
@@ -1983,7 +2112,7 @@ export function createThumbFeedMcpServer(ctx: McpAuthContext): McpServer {
     {
       title: 'Show Interactive Thumbnail Gallery',
       description:
-        'Render selected thumbnails directly inside the chat as an interactive visual gallery with titles, creators, tags, notes, enlarge/lightbox view, pagination, and ThumbFeed/YouTube links. Use this whenever the user asks to see, display, browse, or get thumbnail inspirations.',
+        'Show 1-24 thumbnails to the user as a visual gallery in chat, with titles, creators, notes, and links. Use this when the user asks to see, compare, or browse results. For exactly one large item use show_thumbnail. This tool shows images; it does not return pixels for your own analysis.',
       inputSchema: {
         ids: z.array(z.string().trim().min(1).max(160)).min(1).max(24),
         title: z.string().trim().max(120).optional(),
@@ -2082,7 +2211,7 @@ export function createThumbFeedMcpServer(ctx: McpAuthContext): McpServer {
     {
       title: 'Show Thumbnail Detail Card',
       description:
-        'Render an individual thumbnail in an enlarged interactive preview card with complete metadata, color swatches, OCR text, notes, and direct ThumbFeed/YouTube/Download actions.',
+        'Show one thumbnail to the user as a large detail card with colours, notes, and links. Use this for a single item. For two or more items use show_thumbnail_gallery. To analyse pixels yourself use get_thumbnail_image.',
       inputSchema: {
         id: z.string().trim().min(1).max(160),
         note: z.string().trim().max(600).optional(),
@@ -2101,7 +2230,7 @@ export function createThumbFeedMcpServer(ctx: McpAuthContext): McpServer {
         if (!item) {
           return {
             affectedIds: [args.id],
-            result: formatToolError(`Thumbnail "${args.id}" was not found.`),
+            result: notFoundThumbnail(args.id),
           };
         }
         const sanitized = sanitizeThumbnailForAgent(item, ctx);

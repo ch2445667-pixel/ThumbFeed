@@ -6,7 +6,8 @@
     "dev": "next dev -p 3000 -H 0.0.0.0",
     "build": "NODE_ENV=production next build",
     "start": "node server.js",
-    "lint": "next lint"
+    "lint": "next lint",
+    "docs:check": "node scripts/check-docs.mjs"
   },
   "engines": {
     "node": ">=20.0.0"

@@ -2,13 +2,12 @@
 
 import React, { useState } from 'react';
 import Link from 'next/link';
+import dynamic from 'next/dynamic';
 import {
   Compass,
-  Bookmark,
   Plus,
   ChevronLeft,
   Folder,
-  Shuffle,
   LogOut,
   LogIn,
   X,
@@ -20,14 +19,41 @@ import {
   Layers,
   User as UserIcon,
   RotateCcw,
+  Bot,
+  ChevronDown,
+  ChevronRight,
+  FolderCog,
+  Layers as LayersIcon,
+  Bookmark,
 } from 'lucide-react';
 import { useAuth } from '../lib/authContext';
 import { useAppearance } from '../lib/appearanceContext';
 import { deleteCurrentUserAccount } from '../lib/firebase';
 import { CollectionBoard } from '../lib/types';
-import { AppLogo } from './icons/AppLogo';
-import { GlassAppearanceControls } from './AppearanceSettingsPanel';
+import {
+  PinterestApiEnvironment,
+  PinterestBoard,
+  PinterestPublicConfigResponse,
+  PinterestSyncInterval,
+} from '../lib/pinterestTypes';
+import { PinterestSyncProgress } from '../lib/usePinterest';
+import { AppLogo, AppLogoWordmark } from './icons/AppLogo';
 import { sanitizeSafeImageSrc } from '../lib/urlSafety';
+
+const GlassAppearanceControls = dynamic(
+  () => import('./AppearanceSettingsPanel').then((m) => m.GlassAppearanceControls),
+  { ssr: false }
+);
+
+const McpSettingsPanel = dynamic(
+  () => import('./McpSettingsPanel').then((m) => m.McpSettingsPanel),
+  { ssr: false }
+);
+
+const PinterestSettingsPanel = dynamic(
+  () => import('./pinterest/PinterestSettingsPanel').then((m) => m.PinterestSettingsPanel),
+  { ssr: false }
+);
 
 interface AppSidebarProps {
   isCollapsed: boolean;
@@ -39,7 +65,6 @@ interface AppSidebarProps {
   selectedBoardId?: string | null;
   onSelectBoard?: (boardId: string | null) => void;
   onOpenMoodboard: () => void;
-  onOpenAdd?: () => void;
   onShuffle?: () => void;
   categories: string[];
   onAddCategory?: (category: string) => void;
@@ -47,9 +72,37 @@ interface AppSidebarProps {
   totalThumbnailsCount?: number;
   isMobileOpen?: boolean;
   onCloseMobile?: () => void;
+  activeSection?: 'thumbnail' | 'pinterest';
+  onSelectSection?: (section: 'thumbnail' | 'pinterest') => void;
+  pinterestConfig?: PinterestPublicConfigResponse | null;
+  loadingPinterestConfig?: boolean;
+  pinterestBoards?: PinterestBoard[];
+  activePinterestBoardId?: string;
+  onSelectPinterestBoard?: (boardId: string) => void;
+  onOpenPinterestBoardManager?: () => void;
+  pinterestTotalPinsCount?: number;
+  pinterestSyncProgress?: PinterestSyncProgress;
+  isConnectingPinterest?: boolean;
+  isConnectingPinterestTimedHint?: boolean;
+  lastPinterestOAuthUrl?: string | null;
+  onConnectPinterest?: () => void;
+  onCancelConnectPinterest?: () => void;
+  onFetchPinterestOAuthUrl?: () => Promise<{ authUrl: string; redirectUri: string }>;
+  onConnectPinterestWithToken?: (input: {
+    accessToken: string;
+    apiEnvironment?: PinterestApiEnvironment | 'auto';
+  }) => Promise<unknown>;
+  onCompleteManualPinterestOAuth?: (callbackInput: string) => Promise<unknown>;
+  onDisconnectPinterest?: () => Promise<void>;
+  onTestPinterestConnection?: () => Promise<{ ok: boolean; message?: string; username?: string | null }>;
+  onSavePinterestCredentials?: (input: { appId: string; appSecret: string; redirectUriOverride?: string }) => Promise<unknown>;
+  onClearPinterestCredentials?: () => Promise<unknown>;
+  onUpdatePinterestPreferences?: (patch: { autoSyncEnabled?: boolean; syncInterval?: PinterestSyncInterval }) => Promise<void>;
+  onSyncPinterestNow?: () => void;
+  openPinterestSettingsNonce?: number;
 }
 
-export const AppSidebar: React.FC<AppSidebarProps> = ({
+export const AppSidebar: React.FC<AppSidebarProps> = React.memo(({
   isCollapsed,
   onToggleCollapse,
   selectedNiche,
@@ -59,7 +112,6 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
   selectedBoardId,
   onSelectBoard,
   onOpenMoodboard,
-  onOpenAdd,
   onShuffle,
   categories,
   onAddCategory,
@@ -67,16 +119,42 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
   totalThumbnailsCount = 0,
   isMobileOpen = false,
   onCloseMobile,
+  activeSection = 'thumbnail',
+  onSelectSection,
+  pinterestConfig = null,
+  loadingPinterestConfig = false,
+  pinterestBoards = [],
+  activePinterestBoardId = 'all',
+  onSelectPinterestBoard,
+  onOpenPinterestBoardManager,
+  pinterestTotalPinsCount = 0,
+  pinterestSyncProgress,
+  isConnectingPinterest = false,
+  isConnectingPinterestTimedHint = false,
+  lastPinterestOAuthUrl = null,
+  onConnectPinterest,
+  onCancelConnectPinterest,
+  onFetchPinterestOAuthUrl,
+  onConnectPinterestWithToken,
+  onCompleteManualPinterestOAuth,
+  onDisconnectPinterest,
+  onTestPinterestConnection,
+  onSavePinterestCredentials,
+  onClearPinterestCredentials,
+  onUpdatePinterestPreferences,
+  onSyncPinterestNow,
+  openPinterestSettingsNonce = 0,
 }) => {
   const { user, isAdmin, signingIn, signIn, signOut, getIdToken, error: authError } = useAuth();
   const { resetAppearance } = useAppearance();
   const [mounted, setMounted] = useState(false);
   const [isCategoryModalOpen, setIsCategoryModalOpen] = useState(false);
   const [modalCategoryInput, setModalCategoryInput] = useState('');
+  const [isPinterestExpanded, setIsPinterestExpanded] = useState(true);
 
-  // Unified Settings Drawer state (combines Liquid Glass + Account/Profile/Legal)
+  // Unified Settings Drawer state (combines Liquid Glass + Account/Profile/Legal + AI & MCP + Pinterest)
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
-  const [settingsTab, setSettingsTab] = useState<'glass' | 'account'>('glass');
+  const [settingsTab, setSettingsTab] = useState<'glass' | 'account' | 'mcp' | 'pinterest'>('glass');
   const [customName, setCustomName] = useState('');
   const [customPhoto, setCustomPhoto] = useState('');
   const [editNameInput, setEditNameInput] = useState('');
@@ -151,7 +229,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isSettingsOpen, isCategoryModalOpen, isDeletingAccount]);
 
-  const handleOpenSettings = (tab: 'glass' | 'account' = 'glass') => {
+  const handleOpenSettings = (tab: 'glass' | 'account' | 'mcp' | 'pinterest' = 'glass') => {
     setProfileError(null);
     setProfileSavedMessage(null);
     setDeleteError(null);
@@ -164,6 +242,13 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
     setIsSettingsOpen(true);
     if (onCloseMobile) onCloseMobile();
   };
+
+  React.useEffect(() => {
+    if (openPinterestSettingsNonce > 0) {
+      setSettingsTab('pinterest');
+      setIsSettingsOpen(true);
+    }
+  }, [openPinterestSettingsNonce]);
 
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -285,34 +370,29 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
       <aside
         className={`fixed top-0 left-0 bottom-0 md:top-2.5 md:left-2.5 md:bottom-2.5 md:rounded-[20px] z-50 md:z-40 flex flex-col glass-sidebar transition-all duration-200 select-none overflow-hidden ${
           isMobileOpen ? 'translate-x-0' : '-translate-x-full md:translate-x-0'
-        } ${isCollapsed ? 'md:w-[68px]' : 'md:w-[260px]'} w-[260px]`}
+        } ${isCollapsed ? 'md:w-[68px]' : 'md:w-[216px]'} w-[228px]`}
       >
         {/* Top Header / Brand Mark */}
-        <div className="h-14 flex items-center justify-between px-3.5 border-b border-white/[0.10]">
+        <div className="h-14 shrink-0 flex items-center justify-between px-3 border-b border-white/[0.10]">
           {isCollapsed ? (
             /* When collapsed, clicking the logo expands the sidebar */
             <button
               type="button"
               onClick={onToggleCollapse}
               aria-label="Expand sidebar"
-              className="w-full flex items-center justify-center p-1 rounded-lg hover:bg-white/[0.06] transition-colors group"
+              className="w-full h-10 flex items-center justify-center p-1.5 overflow-visible rounded-lg hover:bg-white/[0.06] transition-colors group"
               title="Click to expand sidebar"
             >
-              <AppLogo className="w-8 h-8 group-hover:scale-105 transition-transform" />
+              <AppLogo className="w-[22px] h-[22px] group-hover:scale-105 transition-transform" />
             </button>
           ) : (
             <>
               <Link
                 href="/"
-                className="flex items-center gap-2.5 overflow-hidden transition-opacity"
+                className="flex items-center ml-0.5 overflow-hidden transition-opacity hover:opacity-90"
                 title="ThumbFeed Home"
               >
-                <AppLogo className="w-7 h-7 shrink-0" />
-                <div className="flex flex-col min-w-0">
-                  <span className="font-logo font-bold text-lg tracking-tight text-white">
-                    ThumbFeed
-                  </span>
-                </div>
+                <AppLogoWordmark />
               </Link>
 
               <button
@@ -328,68 +408,175 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
         </div>
 
         {/* Main Content Area */}
-        <div className="flex-1 min-h-0 flex flex-col px-2.5 py-3 gap-3 overflow-hidden">
+        <div className="flex-1 min-h-0 flex flex-col px-2 py-2.5 gap-2.5 overflow-hidden">
           
-          {/* Top Intact Sections (Explore, Boards) */}
-          <div className="shrink-0 space-y-3">
-            {/* Primary Navigation: Explore with Small Plus Icon to Add Thumbnails */}
+          {/* Top Intact Sections (Thumbnail, Boards) */}
+          <div className="shrink-0 space-y-2.5">
+            {/* Primary Navigation: Thumbnail + Pinterest */}
             <nav className="space-y-1">
-              <div className="flex items-center gap-1">
-                <button
-                  type="button"
-                  data-testid="sidebar-explore-btn"
-                  onClick={() => {
-                    onSelectNiche('All');
-                    if (onSelectBoard) onSelectBoard(null);
-                  }}
-                  className={`flex-1 flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-xs font-medium transition-all border ${
-                    selectedNiche === 'All' && !selectedBoardId
-                      ? 'glass-active text-white'
-                      : 'border-transparent text-white/70 hover:text-white hover:bg-white/[0.08]'
-                  } ${isCollapsed ? 'justify-center' : ''}`}
-                  title="Explore Feed"
-                >
-                  <Compass className="w-4 h-4 shrink-0 text-white/80" />
-                  {!isCollapsed && <span className="flex-1 text-left">Explore</span>}
-                  {!isCollapsed && totalThumbnailsCount > 0 && (
-                    <span className="text-[10px] font-mono tabular-nums text-white/40">
-                      {totalThumbnailsCount}
-                    </span>
-                  )}
-                </button>
+              <button
+                type="button"
+                data-testid="sidebar-explore-btn"
+                onClick={() => {
+                  onSelectSection?.('thumbnail');
+                  onSelectNiche('All');
+                  if (onSelectBoard) onSelectBoard(null);
+                  if (onCloseMobile) onCloseMobile();
+                }}
+                className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-[12px] text-[11.5px] font-medium transition-all border ${
+                  activeSection === 'thumbnail' && selectedNiche === 'All' && !selectedBoardId
+                    ? 'glass-active text-white'
+                    : 'border-transparent text-white/70 hover:text-white hover:bg-white/[0.08]'
+                } ${isCollapsed ? 'justify-center' : ''}`}
+                title="Thumbnail"
+              >
+                {isCollapsed ? (
+                  <Compass className="w-3.5 h-3.5 shrink-0 text-white/80" />
+                ) : (
+                  <>
+                    <span className="truncate flex-1 text-left">Thumbnail</span>
+                    {totalThumbnailsCount > 0 && (
+                      <span className="text-[10px] font-mono tabular-nums text-white/40 shrink-0">
+                        {totalThumbnailsCount}
+                      </span>
+                    )}
+                  </>
+                )}
+              </button>
 
-                {/* Plus Icon to Add Thumbnails next to Explore */}
-                {!isCollapsed && onOpenAdd && (
+              {/* Expandable Pinterest Section (completely separate from Thumbnail & Boards) */}
+              <div className="space-y-0.5">
+                <div className="flex items-center gap-0.5">
                   <button
                     type="button"
-                    onClick={onOpenAdd}
-                    className="p-1.5 rounded-lg text-white/45 hover:text-white hover:bg-white/[0.08] transition-colors"
-                    title="Add Thumbnails"
-                    aria-label="Add Thumbnails"
+                    data-testid="sidebar-pinterest-btn"
+                    onClick={() => {
+                      onSelectSection?.('pinterest');
+                      onSelectPinterestBoard?.('all');
+                      if (!isCollapsed) setIsPinterestExpanded(true);
+                      if (onCloseMobile) onCloseMobile();
+                    }}
+                    className={`flex-1 flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-[12px] text-[11.5px] font-medium transition-all border ${
+                      activeSection === 'pinterest' && activePinterestBoardId === 'all'
+                        ? 'glass-active text-white'
+                        : activeSection === 'pinterest'
+                          ? 'border-white/10 bg-white/[0.05] text-white'
+                          : 'border-transparent text-white/70 hover:text-white hover:bg-white/[0.08]'
+                    } ${isCollapsed ? 'justify-center' : ''}`}
+                    title="Pinterest"
                   >
-                    <Plus className="w-3.5 h-3.5" />
+                    {isCollapsed ? (
+                      <Bookmark className="w-3.5 h-3.5 shrink-0 text-white/80" />
+                    ) : (
+                      <>
+                        <span className="truncate flex-1 text-left">Pinterest</span>
+                        {pinterestConfig?.connected && pinterestTotalPinsCount > 0 && (
+                          <span className="text-[10px] font-mono tabular-nums text-white/40 shrink-0">
+                            {pinterestTotalPinsCount}
+                          </span>
+                        )}
+                      </>
+                    )}
                   </button>
+
+                  {!isCollapsed && (
+                    <button
+                      type="button"
+                      onClick={() => setIsPinterestExpanded((prev) => !prev)}
+                      aria-label={isPinterestExpanded ? 'Collapse Pinterest' : 'Expand Pinterest'}
+                      className="p-1.5 rounded-[8px] text-white/45 hover:text-white hover:bg-white/[0.06] transition-colors shrink-0 cursor-pointer"
+                    >
+                      {isPinterestExpanded ? (
+                        <ChevronDown className="w-3 h-3" />
+                      ) : (
+                        <ChevronRight className="w-3 h-3" />
+                      )}
+                    </button>
+                  )}
+                </div>
+
+                {!isCollapsed && isPinterestExpanded && (
+                  <div className="pl-3.5 space-y-0.5 pt-0.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onSelectSection?.('pinterest');
+                        onSelectPinterestBoard?.('all');
+                        if (onCloseMobile) onCloseMobile();
+                      }}
+                      className={`w-full flex items-center justify-between gap-2 px-2.5 py-1 rounded-[10px] text-[11px] transition-all border ${
+                        activeSection === 'pinterest' && activePinterestBoardId === 'all'
+                          ? 'glass-active text-white font-medium'
+                          : 'border-transparent text-white/65 hover:text-white hover:bg-white/[0.07]'
+                      }`}
+                    >
+                      <span className="flex items-center gap-1.5 min-w-0">
+                        <LayersIcon className="w-3 h-3 text-white/45 shrink-0" />
+                        <span className="truncate">All Pins</span>
+                      </span>
+                      {pinterestTotalPinsCount > 0 && (
+                        <span className="text-[10px] font-mono tabular-nums text-white/35 shrink-0">
+                          {pinterestTotalPinsCount}
+                        </span>
+                      )}
+                    </button>
+
+                    <div className="max-h-36 overflow-y-auto space-y-0.5 categories-scroll">
+                      {pinterestBoards.map((board) => {
+                        const isBoardSelected =
+                          activeSection === 'pinterest' && activePinterestBoardId === board.id;
+                        return (
+                          <button
+                            key={board.id}
+                            type="button"
+                            onClick={() => {
+                              onSelectSection?.('pinterest');
+                              onSelectPinterestBoard?.(board.id);
+                              if (onCloseMobile) onCloseMobile();
+                            }}
+                            title={board.name}
+                            className={`w-full flex items-center justify-between gap-2 px-2.5 py-1 rounded-[10px] text-[11px] transition-all border ${
+                              isBoardSelected
+                                ? 'glass-active text-white font-medium'
+                                : 'border-transparent text-white/65 hover:text-white hover:bg-white/[0.07]'
+                            }`}
+                          >
+                            <span className="flex items-center gap-1.5 min-w-0">
+                              <Folder className="w-3 h-3 text-white/40 shrink-0" />
+                              <span className="truncate">{board.name}</span>
+                            </span>
+                            <span className="text-[10px] font-mono tabular-nums text-white/35 shrink-0">
+                              {board.pinCount}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onSelectSection?.('pinterest');
+                        if (pinterestConfig?.connected) {
+                          onOpenPinterestBoardManager?.();
+                        }
+                        if (onCloseMobile) onCloseMobile();
+                      }}
+                      className="w-full flex items-center gap-1.5 px-2.5 py-1 rounded-[10px] text-[11px] text-white/55 hover:text-white hover:bg-white/[0.07] transition-colors cursor-pointer"
+                    >
+                      <FolderCog className="w-3 h-3 shrink-0" />
+                      <span className="truncate">Manage Boards</span>
+                    </button>
+                  </div>
                 )}
               </div>
-
-              {isCollapsed && onOpenAdd && (
-                <button
-                  type="button"
-                  onClick={onOpenAdd}
-                  className="w-full flex items-center justify-center p-2 rounded-lg text-white/60 hover:text-white hover:bg-white/[0.06] transition-colors mt-0.5"
-                  title="Add Thumbnails"
-                  aria-label="Add Thumbnails"
-                >
-                  <Plus className="w-4 h-4" />
-                </button>
-              )}
             </nav>
 
             {/* Section: BOARDS (User creates and manages) */}
             {!isCollapsed && (
               <div className="pt-1">
                 <div className="flex items-center justify-between px-2.5 mb-1.5">
-                  <span className="text-[11px] font-medium tracking-wider text-white/40 uppercase">
+                  <span className="text-[10px] font-medium tracking-wider text-white/40 uppercase">
                     Boards
                   </span>
                   <button
@@ -407,26 +594,28 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
                     <button
                       type="button"
                       onClick={onOpenMoodboard}
-                      className="w-full text-left px-2.5 py-2 rounded-md border border-dashed border-white/10 hover:border-white/20 text-[11px] text-white/40 hover:text-white/70 transition-colors flex items-center gap-2"
+                      className="w-full text-left px-2.5 py-2 rounded-[12px] border border-dashed border-white/10 hover:border-white/20 text-[10.5px] text-white/40 hover:text-white/70 transition-colors flex items-center gap-2"
                     >
                       <Plus className="w-3 h-3" />
                       <span>Create your first board</span>
                     </button>
                   ) : (
                     collections.map((board) => {
-                      const isSelected = selectedBoardId === board.id;
+                      const isSelected = activeSection === 'thumbnail' && selectedBoardId === board.id;
                       return (
                         <button
                           key={board.id}
                           type="button"
                           onClick={() => {
+                            onSelectSection?.('thumbnail');
                             if (onSelectBoard) {
                               onSelectBoard(isSelected ? null : board.id);
                             } else {
                               onOpenMoodboard();
                             }
+                            if (onCloseMobile) onCloseMobile();
                           }}
-                          className={`w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs transition-all group border ${
+                          className={`w-full flex items-center gap-2 px-2.5 py-1.5 rounded-[12px] text-[11.5px] transition-all group border ${
                             isSelected
                               ? 'glass-active text-white font-medium'
                               : 'border-transparent text-white/70 hover:text-white hover:bg-white/[0.08]'
@@ -451,7 +640,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
           {!isCollapsed && (
             <div className="flex-1 min-h-0 flex flex-col pt-1">
               <div className="shrink-0 flex items-center justify-between px-2.5 mb-1.5">
-                <span className="text-[11px] font-medium tracking-wider text-white/40 uppercase">
+                <span className="text-[10px] font-medium tracking-wider text-white/40 uppercase">
                   Categories
                 </span>
                 {isAdmin && onAddCategory && (
@@ -474,13 +663,15 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
                   type="button"
                   data-testid="sidebar-all-category-btn"
                   onClick={() => {
+                    onSelectSection?.('thumbnail');
                     onSelectNiche('All');
                     if (onSelectBoard) onSelectBoard(null);
+                    if (onCloseMobile) onCloseMobile();
                   }}
-                  className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs transition-all border ${
-                    selectedNiche === 'All' && !selectedBoardId
-                      ? 'bg-white/[0.09] border-white/[0.14] text-white font-medium'
-                      : 'border-transparent text-white/65 hover:text-white hover:bg-white/[0.07]'
+                  className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-[12px] text-[11.5px] transition-all border ${
+                    activeSection === 'thumbnail' && selectedNiche === 'All' && !selectedBoardId
+                      ? 'glass-active text-white font-medium'
+                      : 'border-transparent text-white/70 hover:text-white hover:bg-white/[0.08]'
                   }`}
                 >
                   <span className="truncate flex-1 text-left">All</span>
@@ -492,57 +683,35 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
                 </button>
 
                 {sortedCategories.map((category) => {
-                  const isSelected = selectedNiche === category && !selectedBoardId;
+                  const isSelected = activeSection === 'thumbnail' && selectedNiche === category && !selectedBoardId;
                   const count = categoryCounts[category] ?? 0;
                   return (
-                    <div
+                    <button
                       key={category}
+                      type="button"
                       data-testid="sidebar-category-row"
-                      className={`group/item relative flex items-center rounded-lg transition-all border ${
+                      onClick={() => {
+                        onSelectSection?.('thumbnail');
+                        onSelectNiche(category);
+                        if (onSelectBoard) onSelectBoard(null);
+                        if (onCloseMobile) onCloseMobile();
+                      }}
+                      className={`group/item w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-[12px] text-[11.5px] transition-all border min-w-0 ${
                         isSelected
-                          ? 'bg-white/[0.11] border-white/[0.16] text-white font-medium'
-                          : 'border-transparent text-white/65 hover:text-white hover:bg-white/[0.07]'
+                          ? 'glass-active text-white font-medium'
+                          : 'border-transparent text-white/70 hover:text-white hover:bg-white/[0.08]'
                       }`}
                     >
-                      <button
-                        type="button"
-                        onClick={() => {
-                          onSelectNiche(category);
-                          if (onSelectBoard) onSelectBoard(null);
-                        }}
-                        className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 text-xs transition-colors min-w-0"
-                      >
-                        <span className="truncate flex-1 text-left">{category}</span>
-                        {count > 0 && (
-                          <span
-                            data-testid="sidebar-category-count"
-                            className={`text-[10px] font-mono tabular-nums text-white/40 shrink-0 transition-opacity ${
-                              onRemoveCategory
-                                ? 'group-hover/item:opacity-0 group-focus-within/item:opacity-0'
-                                : 'group-hover/item:text-white/60'
-                            }`}
-                          >
-                            {count}
-                          </span>
-                        )}
-                      </button>
-
-                      {/* Delete category button overlaid on hover so count aligns flush right with All */}
-                      {onRemoveCategory && (
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onRemoveCategory(category);
-                          }}
-                          className="absolute right-1.5 top-1/2 -translate-y-1/2 opacity-0 group-hover/item:opacity-100 focus-visible:opacity-100 p-1 text-white/40 hover:text-red-400 rounded transition-opacity cursor-pointer"
-                          title={`Delete ${category}`}
-                          aria-label={`Delete ${category}`}
+                      <span className="truncate flex-1 text-left">{category}</span>
+                      {count > 0 && (
+                        <span
+                          data-testid="sidebar-category-count"
+                          className="text-[10px] font-mono tabular-nums text-white/40 group-hover/item:text-white/60 shrink-0 transition-colors"
                         >
-                          <X className="w-3 h-3" />
-                        </button>
+                          {count}
+                        </span>
                       )}
-                    </div>
+                    </button>
                   );
                 })}
               </div>
@@ -551,15 +720,15 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
 
         </div>
 
-        {/* Bottom Pinned Footer: Auth, Profile & Unified Settings Button */}
-        <div className="shrink-0 border-t border-white/[0.10] p-2.5">
+        {/* Bottom Pinned Footer: Compact Profile & Settings Icon (Sign out moved to Settings) */}
+        <div className="shrink-0 border-t border-white/[0.10] p-2">
           {mounted && user ? (() => {
             const effectiveName = customName || user.displayName || user.email?.split('@')[0] || 'User';
             const effectivePhoto = sanitizeSafeImageSrc(customPhoto || user.photoURL || '');
 
             return (
               <div
-                className={`flex items-center gap-2 px-2 py-1.5 rounded-lg hover:bg-white/[0.07] transition-colors ${
+                className={`flex items-center gap-2 px-1.5 py-1 rounded-[12px] hover:bg-white/[0.07] transition-colors ${
                   isCollapsed ? 'flex-col justify-center gap-1.5 px-0' : ''
                 }`}
               >
@@ -571,6 +740,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
                   aria-label="Edit profile avatar"
                 >
                   {effectivePhoto && !avatarLoadError ? (
+                    /* eslint-disable-next-line @next/next/no-img-element */
                     <img
                       src={effectivePhoto}
                       alt={effectiveName}
@@ -595,76 +765,44 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
                     className="flex-1 min-w-0 text-left cursor-pointer"
                     title="Profile & Account Settings"
                   >
-                    <div className="text-xs text-white truncate font-medium hover:text-white/85 transition-colors">
+                    <div className="text-[11.5px] text-white truncate font-medium hover:text-white/85 transition-colors">
                       {effectiveName}
                     </div>
                   </button>
                 )}
 
-                <div className={`flex items-center gap-1 ${isCollapsed ? 'flex-col' : ''}`}>
-                  <button
-                    type="button"
-                    data-testid="sidebar-settings-btn"
-                    onClick={() => handleOpenSettings('glass')}
-                    className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
-                      isSettingsOpen
-                        ? 'glass-active text-white'
-                        : 'text-white/60 hover:text-white hover:bg-white/[0.10]'
-                    }`}
-                    title="Settings (Liquid Glass & Account)"
-                    aria-label="Settings"
-                  >
-                    <Settings className="w-3.5 h-3.5" />
-                  </button>
-                  {!isCollapsed && (
-                    <button
-                      type="button"
-                      onClick={() => signOut()}
-                      className="p-1.5 rounded-lg text-white/55 hover:text-red-300 hover:bg-white/[0.10] transition-colors cursor-pointer"
-                      title="Sign out"
-                      aria-label="Sign out"
-                    >
-                      <LogOut className="w-3.5 h-3.5" />
-                    </button>
-                  )}
-                </div>
-              </div>
-            );
-          })() : (
-            <div className="space-y-1.5">
-              <div className={`flex items-center gap-1.5 ${isCollapsed ? 'flex-col' : ''}`}>
-                <button
-                  type="button"
-                  data-testid="sidebar-signin-btn"
-                  onClick={() => signIn()}
-                  disabled={signingIn}
-                  aria-label="Sign in with Google"
-                  title="Sign in with Google"
-                  className={`flex-1 flex items-center justify-center gap-2 h-9 px-3 rounded-lg glass-control text-xs font-medium text-white transition-all cursor-pointer disabled:opacity-50 ${
-                    isCollapsed ? 'w-full px-0' : ''
-                  }`}
-                >
-                  <LogIn className="w-3.5 h-3.5 shrink-0 text-white/85" />
-                  {!isCollapsed && <span className="truncate">{signingIn ? 'Signing in...' : 'Sign in with Google'}</span>}
-                </button>
-
                 <button
                   type="button"
                   data-testid="sidebar-settings-btn"
                   onClick={() => handleOpenSettings('glass')}
-                  aria-label="Settings"
-                  title="Settings (Liquid Glass & Background)"
-                  className={`h-9 w-9 shrink-0 rounded-lg flex items-center justify-center transition-all cursor-pointer ${
-                    isCollapsed ? 'w-full' : ''
-                  } ${
+                  className={`p-1.5 rounded-[8px] transition-colors cursor-pointer shrink-0 ${
                     isSettingsOpen
                       ? 'glass-active text-white'
-                      : 'glass-control text-white/75 hover:text-white'
+                      : 'text-white/60 hover:text-white hover:bg-white/[0.10]'
                   }`}
+                  title="Settings"
+                  aria-label="Settings"
                 >
                   <Settings className="w-3.5 h-3.5" />
                 </button>
               </div>
+            );
+          })() : (
+            <div className="space-y-1.5">
+              <button
+                type="button"
+                data-testid="sidebar-signin-btn"
+                onClick={() => signIn()}
+                disabled={signingIn}
+                aria-label="Sign in with Google"
+                title="Sign in with Google"
+                className={`w-full flex items-center justify-center gap-1.5 h-9 px-3 rounded-[12px] glass-control text-[11.5px] font-medium text-white transition-all cursor-pointer disabled:opacity-50 ${
+                  isCollapsed ? 'px-0' : ''
+                }`}
+              >
+                <LogIn className="w-3.5 h-3.5 shrink-0 text-white/85" />
+                {!isCollapsed && <span className="truncate">{signingIn ? 'Signing in...' : 'Sign in with Google'}</span>}
+              </button>
               {authError && !isCollapsed && (
                 <p className="px-1.5 text-[10px] text-red-300 leading-snug">{authError}</p>
               )}
@@ -689,7 +827,9 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
 
           <div
             onClick={(e) => e.stopPropagation()}
-            className="relative z-10 m-2 sm:m-3 w-[calc(100%-16px)] max-w-[400px] h-[calc(100%-16px)] sm:h-[calc(100%-24px)] rounded-[20px] glass-modal flex flex-col overflow-hidden text-white animate-in slide-in-from-top-1 duration-200"
+            className={`relative z-10 m-2 sm:m-3 w-[calc(100%-16px)] transition-[max-width] duration-200 ${
+              settingsTab === 'mcp' || settingsTab === 'pinterest' ? 'max-w-[600px]' : 'max-w-[400px]'
+            } h-[calc(100%-16px)] sm:h-[calc(100%-24px)] rounded-[20px] glass-modal flex flex-col overflow-hidden text-white animate-in slide-in-from-top-1 duration-200`}
           >
             {/* Unified Header */}
             <div className="shrink-0 px-5 pt-4 pb-3 border-b border-white/[0.10] space-y-3">
@@ -703,7 +843,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
                       Settings
                     </h2>
                     <p className="text-[11px] text-white/55 truncate">
-                      Liquid Glass appearance &amp; account preferences
+                      Liquid Glass, account, Pinterest &amp; AI MCP integrations
                     </p>
                   </div>
                 </div>
@@ -718,39 +858,69 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
                 </button>
               </div>
 
-              {/* Unified Segmented Tabs */}
+              {/* Unified Segmented Tabs (12px outer - 4px padding = 8px inner radius) */}
               <div
                 role="tablist"
                 aria-label="Settings sections"
-                className="grid grid-cols-2 gap-1 p-1 rounded-[10px] glass-input"
+                className="grid grid-cols-4 gap-1 p-1 rounded-[12px] glass-input"
               >
                 <button
                   type="button"
                   role="tab"
                   aria-selected={settingsTab === 'glass'}
                   onClick={() => setSettingsTab('glass')}
-                  className={`flex items-center justify-center gap-1.5 py-1.5 px-3 rounded-[7px] text-xs font-medium transition-all cursor-pointer ${
+                  className={`flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-[8px] text-[11px] font-medium transition-all cursor-pointer ${
                     settingsTab === 'glass'
                       ? 'glass-active text-white'
                       : 'text-white/60 hover:text-white'
                   }`}
                 >
-                  <Layers className="w-3.5 h-3.5" />
-                  <span>Liquid Glass</span>
+                  <Layers className="w-3.5 h-3.5 shrink-0" />
+                  <span className="truncate">Glass</span>
                 </button>
                 <button
                   type="button"
                   role="tab"
                   aria-selected={settingsTab === 'account'}
                   onClick={() => setSettingsTab('account')}
-                  className={`flex items-center justify-center gap-1.5 py-1.5 px-3 rounded-[7px] text-xs font-medium transition-all cursor-pointer ${
+                  className={`flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-[8px] text-[11px] font-medium transition-all cursor-pointer ${
                     settingsTab === 'account'
                       ? 'glass-active text-white'
                       : 'text-white/60 hover:text-white'
                   }`}
                 >
-                  <UserIcon className="w-3.5 h-3.5" />
-                  <span>Account</span>
+                  <UserIcon className="w-3.5 h-3.5 shrink-0" />
+                  <span className="truncate">Account</span>
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  data-testid="settings-tab-pinterest"
+                  aria-selected={settingsTab === 'pinterest'}
+                  onClick={() => setSettingsTab('pinterest')}
+                  className={`flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-[8px] text-[11px] font-medium transition-all cursor-pointer ${
+                    settingsTab === 'pinterest'
+                      ? 'glass-active text-white'
+                      : 'text-white/60 hover:text-white'
+                  }`}
+                >
+                  <Bookmark className="w-3.5 h-3.5 shrink-0" />
+                  <span className="truncate">Pinterest</span>
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  data-testid="settings-tab-mcp"
+                  aria-selected={settingsTab === 'mcp'}
+                  onClick={() => setSettingsTab('mcp')}
+                  className={`flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-[8px] text-[11px] font-medium transition-all cursor-pointer ${
+                    settingsTab === 'mcp'
+                      ? 'glass-active text-white'
+                      : 'text-white/60 hover:text-white'
+                  }`}
+                >
+                  <Bot className="w-3.5 h-3.5 shrink-0" />
+                  <span className="truncate">AI &amp; MCP</span>
                 </button>
               </div>
             </div>
@@ -759,6 +929,60 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
             <div className="flex-1 overflow-y-auto px-5 py-4 categories-scroll">
               {settingsTab === 'glass' ? (
                 <GlassAppearanceControls isActive={isSettingsOpen && settingsTab === 'glass'} />
+              ) : settingsTab === 'pinterest' && user ? (
+                <PinterestSettingsPanel
+                  config={pinterestConfig}
+                  loadingConfig={loadingPinterestConfig}
+                  isConnecting={isConnectingPinterest}
+                  connectingTimedHint={isConnectingPinterestTimedHint}
+                  lastOAuthUrl={lastPinterestOAuthUrl}
+                  syncProgress={
+                    pinterestSyncProgress || {
+                      active: false,
+                      currentBoardIndex: 0,
+                      totalBoards: 0,
+                      loadedForCurrentBoard: 0,
+                      estimatedForCurrentBoard: 0,
+                      totalLoadedPins: 0,
+                    }
+                  }
+                  onConnect={() => onConnectPinterest?.()}
+                  onCancelConnect={() => onCancelConnectPinterest?.()}
+                  onFetchOAuthUrl={async () => {
+                    if (onFetchPinterestOAuthUrl) return onFetchPinterestOAuthUrl();
+                    throw new Error('Unavailable');
+                  }}
+                  onConnectWithToken={async (input) => {
+                    if (onConnectPinterestWithToken) return onConnectPinterestWithToken(input);
+                  }}
+                  onCompleteManualOAuth={async (callbackInput) => {
+                    if (onCompleteManualPinterestOAuth) return onCompleteManualPinterestOAuth(callbackInput);
+                  }}
+                  onDisconnect={async () => {
+                    if (onDisconnectPinterest) await onDisconnectPinterest();
+                  }}
+                  onTestConnection={async () => {
+                    if (onTestPinterestConnection) return onTestPinterestConnection();
+                    return { ok: false, message: 'Unavailable' };
+                  }}
+                  onSaveCredentials={async (input) => {
+                    if (onSavePinterestCredentials) return onSavePinterestCredentials(input);
+                  }}
+                  onClearCredentials={async () => {
+                    if (onClearPinterestCredentials) return onClearPinterestCredentials();
+                  }}
+                  onUpdatePreferences={async (patch) => {
+                    if (onUpdatePinterestPreferences) await onUpdatePinterestPreferences(patch);
+                  }}
+                  onSyncNow={() => onSyncPinterestNow?.()}
+                  onManageBoards={() => {
+                    setIsSettingsOpen(false);
+                    onSelectSection?.('pinterest');
+                    onOpenPinterestBoardManager?.();
+                  }}
+                />
+              ) : settingsTab === 'mcp' && user ? (
+                <McpSettingsPanel isActive={isSettingsOpen && settingsTab === 'mcp'} />
               ) : user ? (
                 <div className="space-y-5">
                   <form onSubmit={handleSaveProfile} className="space-y-4">
@@ -766,6 +990,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
                     <div className="flex items-center gap-3">
                       <div className="relative w-14 h-14 rounded-full overflow-hidden bg-white/[0.06] border border-white/15 shrink-0 flex items-center justify-center">
                         {sanitizeSafeImageSrc(editPhotoInput) ? (
+                          /* eslint-disable-next-line @next/next/no-img-element */
                           <img
                             src={sanitizeSafeImageSrc(editPhotoInput)}
                             alt="Avatar Preview"
@@ -885,6 +1110,27 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
                       >
                         Terms
                       </Link>
+                    </div>
+                  </div>
+
+                  {/* Sign out & Account Session */}
+                  <div className="pt-4 border-t border-white/[0.10] space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] text-white/50 truncate">
+                        Signed in as {user.email || customName || user.displayName || 'User'}
+                      </span>
+                      <button
+                        type="button"
+                        data-testid="settings-signout-btn"
+                        onClick={() => {
+                          setIsSettingsOpen(false);
+                          signOut();
+                        }}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg glass-control text-white/85 hover:text-white text-[11px] font-medium transition-colors cursor-pointer shrink-0"
+                      >
+                        <LogOut className="w-3 h-3" />
+                        <span>Sign out</span>
+                      </button>
                     </div>
                   </div>
 
@@ -1097,4 +1343,6 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
       )}
     </>
   );
-};
+});
+
+AppSidebar.displayName = 'AppSidebar';

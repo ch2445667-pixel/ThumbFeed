@@ -18,7 +18,7 @@ import {
 } from './icons/AppIcons';
 import { ThumbnailItem, NicheCategory, CollectionBoard } from '../lib/types';
 import { convertToJpg, getYoutubeJpgUrl } from '../lib/imageOptimizer';
-import { Cloud, ArrowLeft, Bookmark, Folder } from 'lucide-react';
+import { Cloud, ArrowLeft, Bookmark, Folder, ImageOff, AlertTriangle } from 'lucide-react';
 import { CloudflareStorageModal } from './CloudflareStorageModal';
 import {
   getAllCategories,
@@ -65,6 +65,8 @@ interface AddModalProps {
   initialMediaKind?: 'thumbnail' | 'poster';
   collections?: CollectionBoard[];
   onCollectionsChange?: (cols: CollectionBoard[]) => void;
+  initialPinterestItems?: BatchExtractedItem[] | null;
+  onBatchSaved?: (count: number, source: AddTabMode) => void;
 }
 
 type AddTabMode = 'upload' | 'youtube' | 'pinterest';
@@ -82,13 +84,15 @@ interface QueuedImageItem {
   isOptimizing?: boolean;
 }
 
-interface BatchExtractedItem {
+export interface BatchExtractedItem {
   id: string;
   videoId?: string;
   url: string;
   title: string;
   creator: string;
   imageUrl: string;
+  fallbackImageUrls?: string[];
+  previewFallbackUrl?: string;
   niche: NicheCategory;
   tags: string[];
   boardIds: string[];
@@ -96,6 +100,159 @@ interface BatchExtractedItem {
   publishedTime?: string;
   selected?: boolean;
 }
+
+function collectBatchImageCandidates(item: Pick<BatchExtractedItem, 'imageUrl' | 'fallbackImageUrls' | 'previewFallbackUrl'>): string[] {
+  const raw = [
+    item.imageUrl,
+    ...(Array.isArray(item.fallbackImageUrls) ? item.fallbackImageUrls : []),
+    item.previewFallbackUrl,
+  ];
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const u of raw) {
+    const safe = sanitizeSafeImageSrc(u);
+    if (safe && !seen.has(safe)) {
+      seen.add(safe);
+      out.push(safe);
+    }
+  }
+  return out;
+}
+
+function isExternalPinimgUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    return parsed.hostname.toLowerCase().endsWith('.pinimg.com');
+  } catch {
+    return false;
+  }
+}
+
+async function rasterizeImageUrlToJpegDataUrl(candidateUrls: string[]): Promise<string | null> {
+  if (typeof window === 'undefined' || candidateUrls.length === 0) return null;
+
+  // Prefer same-origin URLs first (e.g. /api/pinterest/media?...) and skip external *.pinimg.com URLs
+  // which reject cross-origin canvas access and would otherwise stall waiting for timeouts.
+  const sameOriginUrls: string[] = [];
+  const otherSafeUrls: string[] = [];
+  for (const rawUrl of candidateUrls) {
+    const safe = sanitizeSafeImageSrc(rawUrl);
+    if (!safe) continue;
+    if (safe.startsWith('/')) {
+      sameOriginUrls.push(safe);
+    } else if (!isExternalPinimgUrl(safe)) {
+      otherSafeUrls.push(safe);
+    }
+  }
+  const orderedCandidates = [...sameOriginUrls, ...otherSafeUrls];
+
+  for (const safe of orderedCandidates) {
+    const dataUrl = await new Promise<string | null>((resolve) => {
+      const img = new window.Image();
+      const isSameOrigin = safe.startsWith('/');
+      if (!isSameOrigin) {
+        img.crossOrigin = 'anonymous';
+        img.referrerPolicy = 'no-referrer';
+      }
+      const timer = window.setTimeout(() => resolve(null), 5000);
+      img.onload = () => {
+        window.clearTimeout(timer);
+        try {
+          if (img.naturalWidth <= 1 || img.naturalHeight <= 1) {
+            resolve(null);
+            return;
+          }
+          const maxSide = 1600;
+          const scale = Math.min(1, maxSide / Math.max(img.naturalWidth, img.naturalHeight));
+          const w = Math.max(1, Math.round(img.naturalWidth * scale));
+          const h = Math.max(1, Math.round(img.naturalHeight * scale));
+          const canvas = document.createElement('canvas');
+          canvas.width = w;
+          canvas.height = h;
+          const ctx = canvas.getContext('2d');
+          if (!ctx) {
+            resolve(null);
+            return;
+          }
+          ctx.fillStyle = '#090a0d';
+          ctx.fillRect(0, 0, w, h);
+          ctx.drawImage(img, 0, 0, w, h);
+          const out = canvas.toDataURL('image/jpeg', 0.9);
+          resolve(out && out.startsWith('data:image/jpeg;base64,') ? out : null);
+        } catch {
+          resolve(null);
+        }
+      };
+      img.onerror = () => {
+        window.clearTimeout(timer);
+        resolve(null);
+      };
+      img.src = safe;
+    });
+    if (dataUrl) return dataUrl;
+  }
+  return null;
+}
+
+const ReviewPinPreviewImage: React.FC<{ item: BatchExtractedItem }> = ({ item }) => {
+  const candidates = collectBatchImageCandidates(item);
+  const key = candidates.join('|');
+  const [idx, setIdx] = useState(0);
+  const [loaded, setLoaded] = useState(false);
+  const [failed, setFailed] = useState(candidates.length === 0);
+
+  useEffect(() => {
+    setIdx(0);
+    setLoaded(false);
+    setFailed(candidates.length === 0);
+  }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const activeSrc = candidates[idx] || '';
+
+  const handleAdvance = () => {
+    if (idx + 1 < candidates.length) {
+      setIdx(idx + 1);
+      setLoaded(false);
+    } else {
+      setFailed(true);
+    }
+  };
+
+  if (failed || !activeSrc) {
+    return (
+      <div className="flex h-full w-full flex-col items-center justify-center gap-1.5 bg-[#090a0d] text-white/35">
+        <ImageOff className="h-5 w-5" />
+        <span className="text-[10px] font-medium">Preview unavailable</span>
+      </div>
+    );
+  }
+
+  return (
+    <>
+      {!loaded && (
+        <div aria-hidden="true" className="absolute inset-0 skeleton pointer-events-none" />
+      )}
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img
+        src={activeSrc}
+        alt={item.title}
+        referrerPolicy="no-referrer"
+        onLoad={(e) => {
+          const el = e.currentTarget;
+          if (el.naturalWidth <= 1 && el.naturalHeight <= 1) {
+            handleAdvance();
+            return;
+          }
+          setLoaded(true);
+        }}
+        onError={handleAdvance}
+        className={`w-full h-full object-contain transition-opacity duration-150 ${
+          loaded ? 'opacity-100' : 'opacity-0'
+        }`}
+      />
+    </>
+  );
+};
 
 function extractYoutubeVideoIds(text: string): { id: string; originalUrl: string }[] {
   if (!text || !text.trim()) return [];
@@ -786,6 +943,8 @@ export const AddModal: React.FC<AddModalProps> = ({
   initialMediaKind = 'thumbnail',
   collections = [],
   onCollectionsChange,
+  initialPinterestItems = null,
+  onBatchSaved,
 }) => {
   const { user, getIdToken } = useAuth();
   const [activeTab, setActiveTab] = useState<AddTabMode>('upload');
@@ -830,6 +989,11 @@ export const AddModal: React.FC<AddModalProps> = ({
   // --- Uploading to Cloud (Cloudflare R2) State ---
   const [isUploadingToCloud, setIsUploadingToCloud] = useState(false);
   const [uploadStatusText, setUploadStatusText] = useState('');
+  const [uploadProgress, setUploadProgress] = useState<{
+    processed: number;
+    total: number;
+    phase: string;
+  } | null>(null);
   const [cloudError, setCloudError] = useState('');
 
   // --- Cloudflare Storage Status ---
@@ -868,9 +1032,9 @@ export const AddModal: React.FC<AddModalProps> = ({
     return subscribeCategories(update);
   }, []);
 
-  // Escape key dismissal (paused while nested R2 modal is open)
+  // Escape key dismissal (paused while nested R2 modal or active upload/move is running)
   useEffect(() => {
-    if (!isOpen || isR2ModalOpen) return;
+    if (!isOpen || isR2ModalOpen || isUploadingToCloud) return;
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.stopPropagation();
@@ -879,13 +1043,26 @@ export const AddModal: React.FC<AddModalProps> = ({
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, isR2ModalOpen, onClose]);
+  }, [isOpen, isR2ModalOpen, isUploadingToCloud, onClose]);
 
   // Reset modal state on open/close without re-running on tab change
   useEffect(() => {
     if (isOpen) {
       setMediaKind(initialMediaKind);
-      if (initialMediaKind === 'poster') {
+      if (initialPinterestItems && initialPinterestItems.length > 0) {
+        setActiveTab('pinterest');
+        setPinterestItems(
+          initialPinterestItems.map((it) => ({
+            ...it,
+            tags: Array.isArray(it.tags) ? [...it.tags] : [],
+            boardIds: Array.isArray(it.boardIds) ? [...it.boardIds] : [],
+            selected: it.selected !== false,
+          }))
+        );
+        setPinterestCategories([]);
+        setPinterestError('');
+        setCloudError('');
+      } else if (initialMediaKind === 'poster') {
         setActiveTab(prev => (prev === 'youtube' ? 'upload' : prev));
       }
     } else {
@@ -906,9 +1083,10 @@ export const AddModal: React.FC<AddModalProps> = ({
       setActiveTab('upload');
       setIsUploadingToCloud(false);
       setUploadStatusText('');
+      setUploadProgress(null);
       setCloudError('');
     }
-  }, [isOpen, initialMediaKind]);
+  }, [isOpen, initialMediaKind, initialPinterestItems]);
 
   // Process a File or Blob into a QueuedImageItem
   const processImageFile = useCallback(async (file: File | Blob, customName?: string): Promise<QueuedImageItem | null> => {
@@ -1278,6 +1456,11 @@ export const AddModal: React.FC<AddModalProps> = ({
     setCloudError('');
     const isPoster = mediaKind === 'poster';
     setUploadStatusText(`Uploading ${queuedImages.length} ${isPoster ? 'posters' : 'thumbnails'} to Cloudflare R2...`);
+    setUploadProgress({
+      processed: 0,
+      total: queuedImages.length,
+      phase: `Uploading ${queuedImages.length} ${isPoster ? 'posters' : 'thumbnails'} to storage...`,
+    });
 
     let finalItems: ThumbnailItem[] = [];
     let cloudOk = false;
@@ -1288,10 +1471,13 @@ export const AddModal: React.FC<AddModalProps> = ({
         id: assignedId,
         kind: mediaKind,
         imageUrl: item.dataUrl,
-        title: item.title || `Curated ${unitWord}`,
-        creator: item.creator || (isPoster ? 'Cinema' : 'Creator'),
-        niche: (itemCategories[0] || (isPoster ? 'Cinema' : '')) as NicheCategory,
-        tags: itemCategories.length > 0 ? itemCategories : (isPoster ? ['Movie Poster', 'Cinema'] : [])
+        title: (item.title || `Curated ${unitWord}`).trim().slice(0, 180) || `Curated ${unitWord}`,
+        creator: (item.creator || (isPoster ? 'Cinema' : 'Creator')).trim().slice(0, 100) || 'Creator',
+        niche: (itemCategories[0] || (isPoster ? 'Cinema' : '')).trim().slice(0, 60) as NicheCategory,
+        tags: (itemCategories.length > 0 ? itemCategories : (isPoster ? ['Movie Poster', 'Cinema'] : []))
+          .slice(0, 25)
+          .map((t) => t.trim().slice(0, 60))
+          .filter(Boolean)
       };
     });
 
@@ -1306,11 +1492,16 @@ export const AddModal: React.FC<AddModalProps> = ({
           'Content-Type': 'application/json',
           Authorization: `Bearer ${token}`,
         },
-        body: JSON.stringify({ items: payload })
+        body: JSON.stringify({ items: payload }),
+        signal: AbortSignal.timeout(45_000),
       });
 
       if (res.ok) {
         const data = await res.json();
+        const usesR2Bucket =
+          typeof data?.storageProvider === 'string'
+            ? data.storageProvider === 'cloudflare-r2'
+            : r2Configured;
         const uploadedMap = new Map<string, string>();
         const smallMap = new Map<string, string | undefined>();
         const dimsMap = new Map<string, { width?: number; height?: number }>();
@@ -1341,7 +1532,7 @@ export const AddModal: React.FC<AddModalProps> = ({
           });
         }
 
-        if (r2Configured && !allBucketUploaded) {
+        if (usesR2Bucket && !allBucketUploaded) {
           cloudOk = false;
           setCloudError(
             (Array.isArray(data.warnings) && data.warnings[0]) ||
@@ -1351,6 +1542,11 @@ export const AddModal: React.FC<AddModalProps> = ({
           cloudOk = true;
           setCloudError('');
         }
+        setUploadProgress({
+          processed: queuedImages.length,
+          total: queuedImages.length,
+          phase: 'Finalizing library updates...',
+        });
 
         finalItems = queuedImages.map((img, idx) => {
           const itemCategories = img.tags || [];
@@ -1417,6 +1613,7 @@ export const AddModal: React.FC<AddModalProps> = ({
     } finally {
       setIsUploadingToCloud(false);
       setUploadStatusText('');
+      setUploadProgress(null);
     }
 
     if (!cloudOk) {
@@ -1649,12 +1846,18 @@ export const AddModal: React.FC<AddModalProps> = ({
         if (seenUrls.has(pinKey)) return;
         seenUrls.add(pinKey);
 
+        const rawId = String(pin.id || '').trim();
+        const normalizedId = rawId
+          ? (rawId.startsWith('pin-') ? rawId : `pin-${rawId}`)
+          : `pin-${createRandomSuffix()}`;
+
         mapped.push({
-          id: `pin-${pin.id}`,
+          id: normalizedId,
           url: pin.url,
           title: pin.title || 'Pinterest Pin',
           creator: pin.creator || 'Pinterest Curator',
           imageUrl: pin.imageUrl,
+          fallbackImageUrls: Array.isArray(pin.fallbackImageUrls) ? pin.fallbackImageUrls : undefined,
           niche: (chosenCategories[0] || '') as NicheCategory,
           tags: [...chosenCategories],
           boardIds: [...selectedBoardIds],
@@ -1690,7 +1893,14 @@ export const AddModal: React.FC<AddModalProps> = ({
     setCloudError('');
     const isPoster = mediaKind === 'poster';
     const unitLabel = isPoster ? 'posters' : 'thumbnails';
-    setUploadStatusText(`Uploading 0/${uniqueItems.length} ${unitLabel}...`);
+    const isMovingPins = Boolean(initialPinterestItems && initialPinterestItems.length > 0) && activeTab === 'pinterest';
+    const verb = isMovingPins ? 'Moving' : 'Uploading';
+    setUploadStatusText(`${verb} 0/${uniqueItems.length} ${unitLabel}...`);
+    setUploadProgress({
+      processed: 0,
+      total: uniqueItems.length,
+      phase: 'Downloading images and optimizing for Cloudflare R2...',
+    });
 
     let finalThumbnails: ThumbnailItem[] = uniqueItems.map((item) => {
       const chosenCategories = item.tags || [];
@@ -1700,13 +1910,16 @@ export const AddModal: React.FC<AddModalProps> = ({
       return {
         id: assignedId,
         kind: mediaKind,
-        title: item.title || (isPoster ? 'Movie Poster' : 'Thumbnail'),
-        creator: item.creator || (isPoster ? 'Cinema' : 'Creator'),
+        title: (item.title || (isPoster ? 'Movie Poster' : 'Thumbnail')).trim().slice(0, 180) || (isPoster ? 'Movie Poster' : 'Thumbnail'),
+        creator: (item.creator || (isPoster ? 'Cinema' : 'Creator')).trim().slice(0, 100) || (isPoster ? 'Cinema' : 'Creator'),
         imageUrl: item.imageUrl,
-        sourceUrl: item.url,
-        niche: (chosenCategories[0] || (isPoster ? 'Cinema' : '')) as NicheCategory,
+        sourceUrl: (item.url || '').trim().slice(0, 2048),
+        niche: (chosenCategories[0] || (isPoster ? 'Cinema' : '')).trim().slice(0, 60) as NicheCategory,
         styles: ['Face Close-up', 'High-Contrast Glow'],
-        tags: chosenCategories.length > 0 ? chosenCategories : (isPoster ? ['Movie Poster', 'Cinema'] : []),
+        tags: (chosenCategories.length > 0 ? chosenCategories : (isPoster ? ['Movie Poster', 'Cinema'] : []))
+          .slice(0, 25)
+          .map((t) => String(t).trim().slice(0, 60))
+          .filter(Boolean),
         colors: [],
         ocrText: '',
         emotion: 'Curious',
@@ -1720,23 +1933,32 @@ export const AddModal: React.FC<AddModalProps> = ({
     });
 
     let syncFailed = false;
+    const succeededIndices = new Set<number>();
+
     try {
       const uploadPayload = uniqueItems.map((item, idx) => {
         const chosenCategories = item.tags || [];
         const assignedId = finalThumbnails[idx].id;
+        const safeFallbacks = (item.fallbackImageUrls || []).filter((u) =>
+          typeof u === 'string' && /^https?:\/\//i.test(u)
+        );
         return {
           id: assignedId,
           kind: mediaKind,
           videoId: item.videoId,
           imageUrl: item.imageUrl,
-          sourceUrl: item.url,
-          title: item.title || (isPoster ? 'Movie Poster' : 'Thumbnail'),
-          creator: item.creator || (isPoster ? 'Cinema' : 'Creator'),
-          niche: (chosenCategories[0] || (isPoster ? 'Cinema' : '')) as NicheCategory,
-          tags: chosenCategories.length > 0 ? chosenCategories : (isPoster ? ['Movie Poster', 'Cinema'] : []),
-          views: item.views,
-          viewsEstimate: item.views,
-          publishedTime: item.publishedTime
+          fallbackImageUrls: safeFallbacks.length > 0 ? safeFallbacks : undefined,
+          sourceUrl: (item.url || '').trim().slice(0, 2048),
+          title: (item.title || (isPoster ? 'Movie Poster' : 'Thumbnail')).trim().slice(0, 180) || (isPoster ? 'Movie Poster' : 'Thumbnail'),
+          creator: (item.creator || (isPoster ? 'Cinema' : 'Creator')).trim().slice(0, 100) || (isPoster ? 'Cinema' : 'Creator'),
+          niche: String(chosenCategories[0] || (isPoster ? 'Cinema' : '')).trim().slice(0, 60) as NicheCategory,
+          tags: (chosenCategories.length > 0 ? chosenCategories : (isPoster ? ['Movie Poster', 'Cinema'] : []))
+            .slice(0, 25)
+            .map((t) => String(t).trim().slice(0, 60))
+            .filter(Boolean),
+          views: item.views ? String(item.views).slice(0, 40) : undefined,
+          viewsEstimate: item.views ? String(item.views).slice(0, 40) : undefined,
+          publishedTime: item.publishedTime ? String(item.publishedTime).slice(0, 60) : undefined
         };
       });
 
@@ -1744,7 +1966,7 @@ export const AddModal: React.FC<AddModalProps> = ({
       const smallMap = new Map<string, string | undefined>();
       const dimsMap = new Map<string, { width?: number; height?: number }>();
       const colorMap = new Map<string, string[]>();
-      let allBucketUploaded = true;
+      const confirmedUploadedKeys = new Set<string>();
       let firstWarning = '';
       let firstError = '';
 
@@ -1753,11 +1975,73 @@ export const AddModal: React.FC<AddModalProps> = ({
         throw new Error('Admin sign-in is required to upload thumbnails.');
       }
 
-      const CHUNK_SIZE = 12;
+      const ingestUploadResponse = (resData: any) => {
+        const usesR2Bucket =
+          typeof resData?.storageProvider === 'string'
+            ? resData.storageProvider === 'cloudflare-r2'
+            : r2Configured;
+        if (resData?.items && Array.isArray(resData.items)) {
+          resData.items.forEach((it: any) => {
+            const key1 = it.originalId;
+            const key2 = it.id;
+            const key3 = it.videoId;
+            const uploadedOk = it.dbSaved !== false && (!usesR2Bucket || it.uploadedToBucket === true);
+            if (uploadedOk && it.imageUrl) {
+              if (key1) confirmedUploadedKeys.add(key1);
+              if (key2) confirmedUploadedKeys.add(key2);
+              if (key3) confirmedUploadedKeys.add(key3);
+            }
+            if (it.imageUrl) {
+              if (key1) map.set(key1, it.imageUrl);
+              if (key2) map.set(key2, it.imageUrl);
+              if (key3) map.set(key3, it.imageUrl);
+            }
+            if (it.thumbSmallUrl) {
+              if (key1) smallMap.set(key1, it.thumbSmallUrl);
+              if (key2) smallMap.set(key2, it.thumbSmallUrl);
+              if (key3) smallMap.set(key3, it.thumbSmallUrl);
+            }
+            if (it.width || it.height) {
+              const d = { width: it.width, height: it.height };
+              if (key1) dimsMap.set(key1, d);
+              if (key2) dimsMap.set(key2, d);
+              if (key3) dimsMap.set(key3, d);
+            }
+            if (Array.isArray(it.colors)) {
+              if (key1) colorMap.set(key1, it.colors);
+              if (key2) colorMap.set(key2, it.colors);
+              if (key3) colorMap.set(key3, it.colors);
+            }
+          });
+        }
+        if (!firstWarning && Array.isArray(resData?.warnings) && resData.warnings[0]) {
+          firstWarning = resData.warnings[0];
+        }
+      };
+
+      const isIndexConfirmed = (idx: number): boolean => {
+        const vId = uniqueItems[idx]?.videoId;
+        const origId = uploadPayload[idx]?.id;
+        return Boolean(
+          (vId && confirmedUploadedKeys.has(vId)) ||
+            (origId && confirmedUploadedKeys.has(origId))
+        );
+      };
+
+      const CHUNK_SIZE = 4;
       for (let start = 0; start < uploadPayload.length; start += CHUNK_SIZE) {
         const chunk = uploadPayload.slice(start, start + CHUNK_SIZE);
-        const end = Math.min(start + chunk.length, uploadPayload.length);
-        setUploadStatusText(`Uploading ${end}/${uploadPayload.length} ${unitLabel}...`);
+        const batchNum = Math.floor(start / CHUNK_SIZE) + 1;
+        const totalBatches = Math.ceil(uploadPayload.length / CHUNK_SIZE);
+        setUploadStatusText(`${verb} ${start}/${uploadPayload.length} ${unitLabel}...`);
+        setUploadProgress({
+          processed: start,
+          total: uploadPayload.length,
+          phase:
+            totalBatches > 1
+              ? `Processing batch ${batchNum} of ${totalBatches} (fetching & saving to R2)...`
+              : `Fetching images and saving ${chunk.length} item${chunk.length === 1 ? '' : 's'}...`,
+        });
 
         const res = await fetch('/api/r2/upload-thumbnail', {
           method: 'POST',
@@ -1765,117 +2049,190 @@ export const AddModal: React.FC<AddModalProps> = ({
             'Content-Type': 'application/json',
             Authorization: `Bearer ${token}`,
           },
-          body: JSON.stringify({ items: chunk })
+          body: JSON.stringify({ items: chunk }),
+          signal: AbortSignal.timeout(45_000),
         });
 
+        const end = Math.min(start + chunk.length, uploadPayload.length);
         if (res.ok) {
           const resData = await res.json();
-          if (resData.items && Array.isArray(resData.items)) {
-            resData.items.forEach((it: any) => {
-              const key1 = it.originalId;
-              const key2 = it.id;
-              const key3 = it.videoId;
-              if (it.imageUrl) {
-                if (key1) map.set(key1, it.imageUrl);
-                if (key2) map.set(key2, it.imageUrl);
-                if (key3) map.set(key3, it.imageUrl);
-              }
-              if (it.thumbSmallUrl) {
-                if (key1) smallMap.set(key1, it.thumbSmallUrl);
-                if (key2) smallMap.set(key2, it.thumbSmallUrl);
-                if (key3) smallMap.set(key3, it.thumbSmallUrl);
-              }
-              if (it.width || it.height) {
-                const d = { width: it.width, height: it.height };
-                if (key1) dimsMap.set(key1, d);
-                if (key2) dimsMap.set(key2, d);
-                if (key3) dimsMap.set(key3, d);
-              }
-              if (Array.isArray(it.colors)) {
-                if (key1) colorMap.set(key1, it.colors);
-                if (key2) colorMap.set(key2, it.colors);
-                if (key3) colorMap.set(key3, it.colors);
-              }
-              if (it.uploadedToBucket === false) allBucketUploaded = false;
-            });
-          }
-          if (!firstWarning && Array.isArray(resData.warnings) && resData.warnings[0]) {
-            firstWarning = resData.warnings[0];
-          }
+          ingestUploadResponse(resData);
         } else {
           const errData = await res.json().catch(() => null);
           if (!firstError) {
             firstError = errData?.error || 'Upload request failed. Please check your network and try again.';
           }
         }
+        setUploadStatusText(`${verb} ${end}/${uploadPayload.length} ${unitLabel}...`);
+        setUploadProgress({
+          processed: end,
+          total: uploadPayload.length,
+          phase: `Processed ${end} of ${uploadPayload.length} ${unitLabel}...`,
+        });
       }
 
-      finalThumbnails = finalThumbnails.map((item, idx) => {
-        const vId = uniqueItems[idx]?.videoId;
-        const origId = uploadPayload[idx]?.id;
-        const r2Url = (vId ? map.get(vId) : null) || map.get(origId) || map.get(item.id) || item.imageUrl;
-        const smallUrl = (vId ? smallMap.get(vId) : null) || smallMap.get(origId) || smallMap.get(item.id);
-        const dims = (vId ? dimsMap.get(vId) : null) || dimsMap.get(origId) || dimsMap.get(item.id);
-        return {
-          ...item,
-          imageUrl: r2Url,
-          thumbSmallUrl: smallUrl,
-          width: dims?.width ?? item.width,
-          height: dims?.height ?? item.height,
-          colors: (vId ? colorMap.get(vId) : null) ?? colorMap.get(origId) ?? colorMap.get(item.id) ?? [],
-          viewsEstimate: uniqueItems[idx]?.views || item.viewsEstimate,
-          publishedTime: uniqueItems[idx]?.publishedTime || item.publishedTime
-        };
-      });
+      // Client-side browser fallback for any item whose external URL failed server fetch
+      // (renders same-origin proxy preview onto JPEG canvas with bounded concurrency and retries upload)
+      const failedIndices: number[] = [];
+      for (let idx = 0; idx < uniqueItems.length; idx++) {
+        if (!isIndexConfirmed(idx)) failedIndices.push(idx);
+      }
 
+      if (failedIndices.length > 0) {
+        const succeededSoFar = uniqueItems.length - failedIndices.length;
+        setUploadStatusText(`Retrying ${failedIndices.length} image${failedIndices.length === 1 ? '' : 's'}...`);
+        setUploadProgress({
+          processed: succeededSoFar,
+          total: uniqueItems.length,
+          phase: `Recovering ${failedIndices.length} fallback image${failedIndices.length === 1 ? '' : 's'}...`,
+        });
+
+        const retryPayloads: typeof uploadPayload = [];
+        let cursor = 0;
+        let recoveredCount = 0;
+        const workerCount = Math.min(4, failedIndices.length);
+        await Promise.all(
+          Array.from({ length: workerCount }, async () => {
+            while (cursor < failedIndices.length) {
+              const idx = failedIndices[cursor++];
+              const item = uniqueItems[idx];
+              const browserCandidates = [
+                ...(item.previewFallbackUrl ? [item.previewFallbackUrl] : []),
+                item.imageUrl,
+                ...(item.fallbackImageUrls || []),
+              ];
+              const jpegDataUrl = await rasterizeImageUrlToJpegDataUrl(browserCandidates);
+              recoveredCount++;
+              setUploadProgress({
+                processed: Math.min(uniqueItems.length, succeededSoFar + Math.floor(recoveredCount / 2)),
+                total: uniqueItems.length,
+                phase: `Recovering fallback images (${recoveredCount}/${failedIndices.length})...`,
+              });
+              if (jpegDataUrl) {
+                retryPayloads.push({
+                  ...uploadPayload[idx],
+                  imageUrl: jpegDataUrl,
+                  fallbackImageUrls: undefined,
+                });
+              }
+            }
+          })
+        );
+
+        if (retryPayloads.length > 0) {
+          firstWarning = '';
+          firstError = '';
+          for (let start = 0; start < retryPayloads.length; start += CHUNK_SIZE) {
+            const retryChunk = retryPayloads.slice(start, start + CHUNK_SIZE);
+            setUploadStatusText(`Uploading recovered ${start + retryChunk.length}/${retryPayloads.length}...`);
+            const res = await fetch('/api/r2/upload-thumbnail', {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                Authorization: `Bearer ${token}`,
+              },
+              body: JSON.stringify({ items: retryChunk }),
+              signal: AbortSignal.timeout(45_000),
+            });
+            if (res.ok) {
+              const resData = await res.json();
+              ingestUploadResponse(resData);
+            } else {
+              const errData = await res.json().catch(() => null);
+              if (!firstError) {
+                firstError = errData?.error || 'Retry upload failed. Please try again.';
+              }
+            }
+          }
+        }
+      }
+
+      finalThumbnails = finalThumbnails
+        .map((item, idx) => {
+          if (!isIndexConfirmed(idx)) return null;
+          succeededIndices.add(idx);
+          const vId = uniqueItems[idx]?.videoId;
+          const origId = uploadPayload[idx]?.id;
+          const r2Url = (vId ? map.get(vId) : null) || map.get(origId) || map.get(item.id) || item.imageUrl;
+          const smallUrl = (vId ? smallMap.get(vId) : null) || smallMap.get(origId) || smallMap.get(item.id);
+          const dims = (vId ? dimsMap.get(vId) : null) || dimsMap.get(origId) || dimsMap.get(item.id);
+          return {
+            ...item,
+            imageUrl: r2Url,
+            thumbSmallUrl: smallUrl,
+            width: dims?.width ?? item.width,
+            height: dims?.height ?? item.height,
+            colors: (vId ? colorMap.get(vId) : null) ?? colorMap.get(origId) ?? colorMap.get(item.id) ?? [],
+            viewsEstimate: uniqueItems[idx]?.views || item.viewsEstimate,
+            publishedTime: uniqueItems[idx]?.publishedTime || item.publishedTime
+          } as ThumbnailItem;
+        })
+        .filter((it): it is ThumbnailItem => it !== null);
+
+      const hasMissing = succeededIndices.size < uniqueItems.length;
       if (firstError) {
         setCloudError(firstError);
         syncFailed = true;
-      } else if (r2Configured && !allBucketUploaded) {
+      } else if (hasMissing) {
         syncFailed = true;
         setCloudError(
           firstWarning ||
-            'One or more thumbnails could not be uploaded to Cloudflare R2.'
+            'Could not download or upload one or more images to storage. No broken card was saved.'
         );
       } else {
         syncFailed = false;
         setCloudError('');
       }
-    } catch (err) {
+    } catch (err: any) {
       console.warn('Batch upload notice:', err);
-      setCloudError('Cloud sync failed — these items are local-only and will disappear on refresh. Check your connection and try again.');
+      const isTimeout = err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError');
+      setCloudError(
+        isTimeout
+          ? 'Upload request timed out while fetching image data. Try selecting fewer items or try again.'
+          : err?.message || 'Cloud sync failed. Check your connection and try again.'
+      );
       syncFailed = true;
     } finally {
       setIsUploadingToCloud(false);
       setUploadStatusText('');
+      setUploadProgress(null);
     }
 
-    // Save each extracted thumbnail to all boards specifically assigned to it
-    const boardAssignments = new Map<string, string[]>();
-    finalThumbnails.forEach((thumb, idx) => {
-      const itemBoardIds = uniqueItems[idx]?.boardIds || [];
-      itemBoardIds.forEach((boardId) => {
-        const list = boardAssignments.get(boardId) || [];
-        list.push(thumb.id);
-        boardAssignments.set(boardId, list);
+    if (finalThumbnails.length > 0) {
+      const boardAssignments = new Map<string, string[]>();
+      let persistedCursor = 0;
+      uniqueItems.forEach((origItem, idx) => {
+        if (!succeededIndices.has(idx)) return;
+        const thumb = finalThumbnails[persistedCursor++];
+        if (!thumb) return;
+        const itemBoardIds = origItem?.boardIds || [];
+        itemBoardIds.forEach((boardId) => {
+          const list = boardAssignments.get(boardId) || [];
+          list.push(thumb.id);
+          boardAssignments.set(boardId, list);
+        });
       });
-    });
-    if (boardAssignments.size > 0) {
-      boardAssignments.forEach((ids, boardId) => {
-        addThumbnailsToBoard(boardId, ids);
-      });
-      const refreshed = getStoredCollections();
-      setLocalCollections(refreshed);
-      onCollectionsChange?.(refreshed);
+      if (boardAssignments.size > 0) {
+        boardAssignments.forEach((ids, boardId) => {
+          addThumbnailsToBoard(boardId, ids);
+        });
+        const refreshed = getStoredCollections();
+        setLocalCollections(refreshed);
+        onCollectionsChange?.(refreshed);
+      }
+
+      if (onAddMultipleThumbnails) {
+        onAddMultipleThumbnails(finalThumbnails);
+      } else {
+        finalThumbnails.forEach(t => onAddThumbnail(t));
+      }
     }
 
-    if (onAddMultipleThumbnails) {
-      onAddMultipleThumbnails(finalThumbnails);
-    } else {
-      finalThumbnails.forEach(t => onAddThumbnail(t));
+    // Stay open when any item failed so the error message is shown and no broken black card is saved.
+    if (!syncFailed) {
+      onBatchSaved?.(finalThumbnails.length, activeTab);
+      onClose();
     }
-    // Stay open when the sync failed so the warning is seen and retry is possible.
-    if (!syncFailed) onClose();
   };
 
   if (!isOpen) return null;
@@ -1914,9 +2271,15 @@ export const AddModal: React.FC<AddModalProps> = ({
         ? activeCollections.find((b) => b.id === activeStageBoardIds[0])?.name || '1 board'
         : `${activeStageBoardIds.length} boards`;
 
+  const isDirectPinterestMove = Boolean(initialPinterestItems && initialPinterestItems.length > 0);
+
   const handleBackFromReview = () => {
     if (isUploadingToCloud) return;
     setCloudError('');
+    if (isDirectPinterestMove && activeTab === 'pinterest') {
+      onClose();
+      return;
+    }
     if (activeTab === 'upload') setQueuedImages([]);
     if (activeTab === 'youtube') setYoutubeItems([]);
     if (activeTab === 'pinterest') setPinterestItems([]);
@@ -2100,8 +2463,9 @@ export const AddModal: React.FC<AddModalProps> = ({
               <button
                 type="button"
                 id="tab-upload-images"
+                disabled={isUploadingToCloud}
                 onClick={() => setActiveTab('upload')}
-                className={`flex items-center rounded-[11px] font-medium text-xs transition-all cursor-pointer whitespace-nowrap ${
+                className={`flex items-center rounded-[11px] font-medium text-xs transition-all cursor-pointer disabled:opacity-40 whitespace-nowrap ${
                   activeTab === 'upload'
                     ? 'bg-[#f2f2f3] text-[#0a0a0b] px-3.5 py-1.5 shadow-xs'
                     : 'text-[#8b8b93] hover:text-white px-2.5 py-1.5'
@@ -2116,8 +2480,9 @@ export const AddModal: React.FC<AddModalProps> = ({
               <button
                 type="button"
                 id="tab-youtube-import"
+                disabled={isUploadingToCloud}
                 onClick={() => setActiveTab('youtube')}
-                className={`flex items-center rounded-[11px] font-medium text-xs transition-all cursor-pointer whitespace-nowrap ${
+                className={`flex items-center rounded-[11px] font-medium text-xs transition-all cursor-pointer disabled:opacity-40 whitespace-nowrap ${
                   activeTab === 'youtube'
                     ? 'bg-[#f2f2f3] text-[#0a0a0b] px-3.5 py-1.5 shadow-xs'
                     : 'text-[#8b8b93] hover:text-white px-2.5 py-1.5'
@@ -2132,8 +2497,9 @@ export const AddModal: React.FC<AddModalProps> = ({
               <button
                 type="button"
                 id="tab-pinterest-import"
+                disabled={isUploadingToCloud}
                 onClick={() => setActiveTab('pinterest')}
-                className={`flex items-center rounded-[11px] font-medium text-xs transition-all cursor-pointer whitespace-nowrap ${
+                className={`flex items-center rounded-[11px] font-medium text-xs transition-all cursor-pointer disabled:opacity-40 whitespace-nowrap ${
                   activeTab === 'pinterest'
                     ? 'bg-[#f2f2f3] text-[#0a0a0b] px-3.5 py-1.5 shadow-xs'
                     : 'text-[#8b8b93] hover:text-white px-2.5 py-1.5'
@@ -2151,10 +2517,11 @@ export const AddModal: React.FC<AddModalProps> = ({
               <button
                 type="button"
                 id="add-modal-close-btn"
+                disabled={isUploadingToCloud}
                 onClick={onClose}
                 aria-label="Close add modal"
-                className="w-9 h-9 rounded-[10px] flex items-center justify-center text-white/50 hover:text-white hover:bg-white/[0.08] border border-white/[0.08] transition-colors cursor-pointer"
-                title="Close (Esc)"
+                className="w-9 h-9 rounded-[10px] flex items-center justify-center text-white/50 hover:text-white hover:bg-white/[0.08] border border-white/[0.08] transition-colors cursor-pointer disabled:opacity-40"
+                title={isUploadingToCloud ? 'Upload in progress' : 'Close (Esc)'}
               >
                 <IconClose className="w-4 h-4" />
               </button>
@@ -2479,7 +2846,56 @@ export const AddModal: React.FC<AddModalProps> = ({
           /* ============================================================= */
           /* FULL-SCREEN REVIEW, TAGS, BOARDS & UPLOAD CONFIRMATION WORKSPACE */
           /* ============================================================= */
-          <div className="flex-1 min-h-0 flex flex-col lg:flex-row overflow-hidden animate-in fade-in duration-200">
+          <div className="relative flex-1 min-h-0 flex flex-col lg:flex-row overflow-hidden animate-in fade-in duration-200">
+            {isUploadingToCloud && (
+              <div
+                role="status"
+                aria-live="polite"
+                className="absolute inset-0 z-30 bg-[#090a0d]/82 backdrop-blur-md flex items-center justify-center p-6 animate-in fade-in duration-150"
+              >
+                <div className="w-full max-w-md rounded-[20px] bg-[#141720]/95 border border-white/15 p-6 shadow-2xl space-y-4 text-center">
+                  <div className="mx-auto w-12 h-12 rounded-[14px] bg-white/[0.08] border border-white/15 flex items-center justify-center">
+                    <IconSpinner className="w-6 h-6 text-white animate-spin" />
+                  </div>
+                  <div className="space-y-1">
+                    <h3 className="text-sm font-semibold text-white">
+                      {isDirectPinterestMove && activeTab === 'pinterest'
+                        ? `Moving ${activeReviewCount} ${activeReviewCount === 1 ? 'thumbnail' : 'thumbnails'} to Thumbnails`
+                        : activeTab === 'upload'
+                          ? `Uploading ${queuedImages.length} ${queuedImages.length === 1 ? unitWord.toLowerCase() : `${unitWord.toLowerCase()}s`}`
+                          : `Importing ${activeReviewCount} ${activeReviewCount === 1 ? 'thumbnail' : 'thumbnails'}`}
+                    </h3>
+                    <p className="text-xs text-white/70">
+                      {uploadProgress?.phase || uploadStatusText || 'Downloading, optimizing, and saving to storage...'}
+                    </p>
+                  </div>
+                  {uploadProgress && uploadProgress.total > 0 && (
+                    <div className="space-y-2 pt-1">
+                      <div className="h-2 w-full rounded-full bg-white/10 overflow-hidden">
+                        <div
+                          className="h-full rounded-full bg-white transition-all duration-300"
+                          style={{
+                            width: `${Math.min(
+                              100,
+                              Math.max(8, Math.round((uploadProgress.processed / uploadProgress.total) * 100))
+                            )}%`,
+                          }}
+                        />
+                      </div>
+                      <div className="flex items-center justify-between text-[11px] text-white/55 tabular">
+                        <span>{uploadStatusText || 'Processing...'}</span>
+                        <span>
+                          {uploadProgress.processed}/{uploadProgress.total}
+                        </span>
+                      </div>
+                    </div>
+                  )}
+                  <p className="text-[11px] text-white/45">
+                    Downloading, optimizing, and saving to storage — please keep this window open.
+                  </p>
+                </div>
+              </div>
+            )}
             {/* LEFT / MAIN MEDIA REVIEW GRID */}
             <div className="flex-1 min-w-0 overflow-y-auto p-4 sm:p-6 bg-black/15 custom-scrollbar">
               {/* Upload Review */}
@@ -2813,13 +3229,7 @@ export const AddModal: React.FC<AddModalProps> = ({
                               setPinterestItems(prev => prev.map((p, i) => i === index ? { ...p, selected: !p.selected } : p));
                             }}
                           >
-                            {/* eslint-disable-next-line @next/next/no-img-element */}
-                            <img
-                              src={sanitizeSafeImageSrc(item.imageUrl)}
-                              alt={item.title}
-                              referrerPolicy="no-referrer"
-                              className="w-full h-full object-cover"
-                            />
+                            <ReviewPinPreviewImage item={item} />
                             <label
                               className="absolute top-2 left-2 flex items-center justify-center w-6 h-6 rounded-[7px] bg-black/70 border border-white/15 cursor-pointer"
                               onClick={(e) => e.stopPropagation()}
@@ -2942,16 +3352,28 @@ export const AddModal: React.FC<AddModalProps> = ({
                 )}
 
                 {renderBoardPanel()}
-
-                {cloudError && (
-                  <div className="p-3 bg-red-500/10 border border-red-500/25 text-red-300 rounded-[10px] text-xs">
-                    {cloudError}
-                  </div>
-                )}
               </div>
 
               {/* Sticky Confirmation Footer */}
               <div className="p-4 sm:p-5 border-t border-white/[0.10] bg-black/20 shrink-0 space-y-3">
+                {cloudError && (
+                  <div
+                    role="alert"
+                    className="p-3 rounded-[11px] bg-red-500/15 border border-red-400/35 text-red-200 text-xs flex items-start gap-2.5"
+                  >
+                    <AlertTriangle className="w-4 h-4 text-red-300 shrink-0 mt-0.5" />
+                    <span className="flex-1 leading-relaxed">{cloudError}</span>
+                    <button
+                      type="button"
+                      onClick={() => setCloudError('')}
+                      aria-label="Dismiss error"
+                      className="text-red-200/70 hover:text-white leading-none text-sm cursor-pointer shrink-0"
+                    >
+                      ×
+                    </button>
+                  </div>
+                )}
+
                 <div className="flex items-center justify-between text-xs text-white/60">
                   <span className="tabular">{activeReviewCount} {activeReviewCount === 1 ? 'item' : 'items'} selected</span>
                   <span className="truncate max-w-[180px]">{activeBoardName}</span>
@@ -3030,7 +3452,9 @@ export const AddModal: React.FC<AddModalProps> = ({
                         <>
                           <IconCheck className="w-4 h-4" />
                           <span>
-                            Import {selectedPinterestCount} {selectedPinterestCount === 1 ? 'Pin' : 'Pins'}
+                            {isDirectPinterestMove
+                              ? `Move ${selectedPinterestCount} to Thumbnails`
+                              : `Import ${selectedPinterestCount} ${selectedPinterestCount === 1 ? 'Thumbnail' : 'Thumbnails'}`}
                           </span>
                         </>
                       )}

@@ -17,6 +17,13 @@ export const R2_APP_DATA = {
   CATEGORIES: '_app_data/categories.json',
   PROFILE: '_app_data/user-profile.json',
   DELETED: '_app_data/deleted.json',
+  TRASH: '_app_data/trash.json',
+  MCP_SETTINGS: '_app_data/mcp/settings.json',
+  MCP_KEYS: '_app_data/mcp/keys.json',
+  MCP_AUDIT_LOGS: '_app_data/mcp/audit-logs.json',
+  MCP_OAUTH_CLIENTS: '_app_data/mcp/oauth-clients.json',
+  MCP_OAUTH_CODES: '_app_data/mcp/oauth-codes.json',
+  MCP_OAUTH_GRANTS: '_app_data/mcp/oauth-grants.json',
 };
 
 export interface R2Config {
@@ -347,7 +354,7 @@ export async function uploadJsonToR2(key: string, data: any): Promise<boolean> {
   try {
     const client = getR2Client();
     const sanitizedKey = key.replace(/^\/+/, '');
-    const jsonStr = JSON.stringify(data, null, 2);
+    const jsonStr = JSON.stringify(data);
     await client.send(
       new PutObjectCommand({
         Bucket: config.bucketName,

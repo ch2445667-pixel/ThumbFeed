@@ -1,7 +1,14 @@
 'use client';
 
 import React, { useEffect } from 'react';
+import { Urbanist } from 'next/font/google';
 import { RotateCcw } from 'lucide-react';
+
+const urbanist = Urbanist({
+  subsets: ['latin'],
+  weight: ['400', '500', '600', '700'],
+  display: 'swap',
+});
 
 export default function GlobalError({
   error,
@@ -26,7 +33,7 @@ export default function GlobalError({
 
   return (
     <html lang="en" className="dark">
-      <body className="min-h-screen bg-gradient-to-b from-[#171717] via-[#080808] to-black text-white flex items-center justify-center p-6 antialiased">
+      <body className={`${urbanist.className} tracking-[-0.008em] min-h-screen bg-gradient-to-b from-[#171717] via-[#080808] to-black text-white flex items-center justify-center p-6 antialiased`}>
         <div className="max-w-sm w-full rounded-2xl border border-white/[0.10] bg-gradient-to-b from-[#212121] via-[#111111] to-black p-6 text-center space-y-4 shadow-2xl">
           <h2 className="text-sm font-semibold text-white">Application error</h2>
           <p className="text-xs text-white/55">

@@ -54,7 +54,12 @@ export interface ThumbnailItem {
   publishedTime?: string;
   source: 'pinterest' | 'youtube' | 'upload' | 'curated' | 'r2-storage';
   createdAt: string;
+  updatedAt?: string;
   likesCount?: number;
+  isFavorite?: boolean;
+  trashedAt?: string;
+  trashedBy?: string;
+  imageHash?: string;
 }
 
 export interface CollectionBoard {

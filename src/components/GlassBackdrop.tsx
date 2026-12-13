@@ -1,66 +1,120 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
-import { useAppearance } from '../lib/appearanceContext';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
+import { useAppearanceBackdrop } from '../lib/appearanceContext';
 import { getWallpaperPresetById } from '../lib/appearance';
-import { sanitizeSafeImageSrc } from '../lib/urlSafety';
+
+declare global {
+  interface Window {
+    __tfBgReady?: boolean;
+  }
+}
 
 /**
  * Full-viewport fixed backdrop sitting behind the floating translucent liquid glass shell.
- * Supports either a curated atmospheric backdrop or a user-provided custom background image,
- * with independent background blur and contrast dimming.
+ * Isolated with contain: strict and memoized so UI drawer opens or card hovers never
+ * trigger re-paints of the full-screen background layer.
  */
-export const GlassBackdrop: React.FC = () => {
-  const { settings } = useAppearance();
+export const GlassBackdrop: React.FC = React.memo(() => {
+  const { settings, resolvedBgUrl } = useAppearanceBackdrop();
   const [customImgError, setCustomImgError] = useState(false);
+  const [isRevealing, setIsRevealing] = useState(false);
+  const bgImgRef = useRef<HTMLImageElement | null>(null);
 
-  const safeCustomBg = sanitizeSafeImageSrc(settings.customBgImage);
   const preset = getWallpaperPresetById(settings.wallpaperPreset);
+
+  const activeImageUrl = resolvedBgUrl || preset.imageUrl || '';
+
+  const notifyBgReady = useCallback(() => {
+    if (typeof window === 'undefined') return;
+    if (!window.__tfBgReady) {
+      window.__tfBgReady = true;
+      window.dispatchEvent(new CustomEvent('thumbfeed:bg-ready'));
+    }
+  }, []);
 
   useEffect(() => {
     setCustomImgError(false);
-  }, [safeCustomBg]);
+  }, [activeImageUrl]);
 
-  const showCustomImage = Boolean(safeCustomBg) && !customImgError;
+  const showCustomImage = Boolean(resolvedBgUrl) && !customImgError;
+  const showBackdropImage = Boolean(activeImageUrl) && !customImgError;
+  const skipHeavyOrbs = settings.performanceMode;
+
+  useEffect(() => {
+    if (!showBackdropImage) {
+      notifyBgReady();
+      return;
+    }
+    const img = bgImgRef.current;
+    if (img && img.complete) {
+      notifyBgReady();
+    }
+  }, [showBackdropImage, activeImageUrl, notifyBgReady]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onSplashExit = () => setIsRevealing(true);
+    window.addEventListener('thumbfeed:splash-exit', onSplashExit);
+    return () => window.removeEventListener('thumbfeed:splash-exit', onSplashExit);
+  }, []);
 
   return (
     <div
       aria-hidden="true"
       data-testid="glass-backdrop"
       className="fixed inset-0 z-0 overflow-hidden pointer-events-none select-none bg-[#040406]"
+      style={{ contain: 'strict', transform: 'translate3d(0, 0, 0)' }}
     >
       {/* Layer 1: Wallpaper Preset or Custom User Image */}
-      {showCustomImage ? (
+      {showBackdropImage ? (
         /* eslint-disable-next-line @next/next/no-img-element */
         <img
-          src={safeCustomBg}
+          ref={bgImgRef}
+          src={activeImageUrl}
           alt=""
+          decoding="async"
+          fetchPriority="high"
           referrerPolicy="no-referrer"
-          onError={() => setCustomImgError(true)}
-          className="absolute inset-0 h-full w-full object-cover object-center transition-[filter,transform] duration-200 ease-out"
+          onLoad={notifyBgReady}
+          onError={() => {
+            setCustomImgError(true);
+            notifyBgReady();
+          }}
+          onAnimationEnd={() => setIsRevealing(false)}
+          className={`absolute inset-0 h-full w-full object-cover object-center transition-[filter,transform] duration-200 ease-out ${
+            isRevealing ? 'tf-backdrop-reveal' : ''
+          }`}
           style={{
-            filter: 'blur(var(--bg-blur, 0px))',
-            transform: 'scale(var(--bg-scale, 1)) translateZ(0)',
+            filter: skipHeavyOrbs ? 'none' : 'blur(var(--bg-blur, 0px))',
+            transform: skipHeavyOrbs
+              ? 'translate3d(0, 0, 0)'
+              : 'scale(var(--bg-scale, 1)) translate3d(0, 0, 0)',
           }}
         />
       ) : (
         <div
-          className="absolute inset-0 transition-[filter,transform] duration-300 ease-out"
+          onAnimationEnd={() => setIsRevealing(false)}
+          className={`absolute inset-0 transition-[filter,transform] duration-300 ease-out ${
+            isRevealing ? 'tf-backdrop-reveal' : ''
+          }`}
           style={{
             backgroundImage: preset.backgroundCss,
-            filter: 'blur(var(--bg-blur, 0px))',
-            transform: 'scale(var(--bg-scale, 1)) translateZ(0)',
+            filter: skipHeavyOrbs ? 'none' : 'blur(var(--bg-blur, 0px))',
+            transform: skipHeavyOrbs
+              ? 'translate3d(0, 0, 0)'
+              : 'scale(var(--bg-scale, 1)) translate3d(0, 0, 0)',
           }}
         />
       )}
 
       {/* Layer 2: Signature diagonal obsidian-to-ember luminous light ribbon for Ember Void */}
-      {!showCustomImage && settings.wallpaperPreset === 'ember-void' && (
+      {!showBackdropImage && !showCustomImage && settings.wallpaperPreset === 'ember-void' && !skipHeavyOrbs && (
         <div
           className="absolute inset-0"
           style={{
             filter: 'blur(var(--bg-blur, 0px))',
-            transform: 'scale(var(--bg-scale, 1)) translateZ(0)',
+            transform: 'scale(var(--bg-scale, 1)) translate3d(0, 0, 0)',
           }}
         >
           {/* Sweeping luminous burnt-amber glow on the right half */}
@@ -93,7 +147,7 @@ export const GlassBackdrop: React.FC = () => {
       )}
 
       {/* Soft ambient bokeh blooms for Ocean Bokeh preset */}
-      {!showCustomImage && settings.wallpaperPreset === 'ocean-bokeh' && (
+      {!showCustomImage && settings.wallpaperPreset === 'ocean-bokeh' && !skipHeavyOrbs && (
         <>
           <div
             className="absolute -top-[12%] -right-[6%] h-[58vh] w-[48vw] rounded-full opacity-60 blur-[74px]"
@@ -130,6 +184,8 @@ export const GlassBackdrop: React.FC = () => {
       />
     </div>
   );
-};
+});
+
+GlassBackdrop.displayName = 'GlassBackdrop';
 
 export default GlassBackdrop;

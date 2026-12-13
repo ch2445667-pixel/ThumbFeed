@@ -15,7 +15,7 @@ test('sanitizeAppearanceSettings returns defaults for invalid inputs', () => {
   assert.deepEqual(sanitizeAppearanceSettings(null), DEFAULT_APPEARANCE);
   assert.deepEqual(sanitizeAppearanceSettings('bad'), DEFAULT_APPEARANCE);
   assert.deepEqual(sanitizeAppearanceSettings({}), DEFAULT_APPEARANCE);
-  assert.equal(DEFAULT_APPEARANCE.wallpaperPreset, 'ember-void');
+  assert.equal(DEFAULT_APPEARANCE.wallpaperPreset, 'electric-wave');
 });
 
 test('sanitizeAppearanceSettings clamps slider ranges and rejects invalid styles/presets', () => {
@@ -125,8 +125,27 @@ test('computeGlassCssVariables calibrates default white glows to 65% and scales 
 });
 
 test('presets lookup helpers always resolve a valid preset', () => {
-  assert.equal(WALLPAPER_PRESETS.length, 8);
+  assert.equal(WALLPAPER_PRESETS.length, 9);
   assert.equal(GLASS_STYLE_PRESETS.length, 5);
-  assert.equal(getWallpaperPresetById('missing').id, 'ember-void');
+  assert.equal(getWallpaperPresetById('missing').id, 'electric-wave');
+  assert.equal(getWallpaperPresetById('electric-wave').imageUrl, '/assets/aistudio/image_3df111b7.png');
   assert.equal(getGlassStylePresetById('frosted').name, 'Frosted');
+});
+
+test('performanceMode defaults false and disables blur CSS variables when enabled', () => {
+  assert.equal(DEFAULT_APPEARANCE.performanceMode, false);
+
+  const idbSafe = sanitizeAppearanceSettings({ customBgImage: 'idb://custom-bg' });
+  assert.equal(idbSafe.customBgImage, 'idb://custom-bg');
+
+  const perfVars = computeGlassCssVariables({
+    ...DEFAULT_APPEARANCE,
+    glassBlur: 32,
+    bgBlur: 16,
+    performanceMode: true,
+  });
+  assert.equal(perfVars['--glass-blur'], '0px');
+  assert.equal(perfVars['--glass-blur-heavy'], '0px');
+  assert.equal(perfVars['--bg-blur'], '0px');
+  assert.equal(perfVars['--bg-scale'], '1');
 });

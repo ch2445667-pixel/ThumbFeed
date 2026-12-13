@@ -9,6 +9,7 @@ interface MoodboardDrawerProps {
   isOpen: boolean;
   onClose: () => void;
   savedThumbnails: ThumbnailItem[];
+  isLoadingItems?: boolean;
   collections: CollectionBoard[];
   activeCollectionId: string;
   onSelectCollection: (id: string) => void;
@@ -22,6 +23,7 @@ export const MoodboardDrawer: React.FC<MoodboardDrawerProps> = ({
   isOpen,
   onClose,
   savedThumbnails,
+  isLoadingItems = false,
   collections,
   activeCollectionId,
   onSelectCollection,
@@ -199,7 +201,12 @@ export const MoodboardDrawer: React.FC<MoodboardDrawerProps> = ({
 
           {/* Saved Items List */}
           <div className="flex-1 overflow-y-auto p-4 space-y-2.5">
-            {itemsInActive.length === 0 ? (
+            {itemsInActive.length === 0 && isLoadingItems ? (
+              <div className="flex flex-col items-center justify-center h-64 text-center p-6 text-white/40">
+                <span className="w-5 h-5 rounded-full border-2 border-white/25 border-t-white animate-spin mb-3" />
+                <p className="text-xs font-medium text-white/70">Loading board thumbnails…</p>
+              </div>
+            ) : itemsInActive.length === 0 ? (
               <div className="flex flex-col items-center justify-center h-64 text-center p-6 text-white/40">
                 <Bookmark className="w-10 h-10 text-white/20 mb-3" />
                 <p className="text-xs font-medium text-white/70">No thumbnails in this board yet</p>

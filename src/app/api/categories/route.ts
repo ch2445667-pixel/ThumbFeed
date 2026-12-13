@@ -1,8 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
-import fs from 'fs';
-import path from 'path';
 import { z } from 'zod';
-import { downloadJsonFromR2, uploadJsonToR2, isR2Configured, R2_APP_DATA } from '@/lib/r2';
+import {
+  DEFAULT_CATEGORIES,
+  getCategoriesCached,
+  saveCategoriesList,
+} from '@/lib/categoriesService';
 import {
   requireAdmin,
   verifyCsrfAndJson,
@@ -15,108 +17,34 @@ import { checkRateLimit, rateLimitResponse } from '@/lib/rateLimit';
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-const DATA_DIR = path.join(process.cwd(), 'data');
-const CATEGORIES_FILE_PATH = path.join(DATA_DIR, 'categories.json');
-
-const DEFAULT_CATEGORIES = [
-  'IRL',
-  'Business',
-  'Tech',
-  'Entertainment',
-  'Gaming',
-  'Sports',
-  'Documentary',
-  'Educational',
-  'Podcast',
-  'Interviews',
-  'Football',
-  'Mindset',
-  'Self-Improvement',
-  'Lifestyle',
-  'Entrepreneurship',
-  'Geopolitics',
-  'Military',
-  'Psychology',
-  'Soccer',
-  'Video Games',
-  'Vlog'
-];
-
 const categoriesPayloadSchema = z.union([
   z.array(z.string().trim().min(1).max(60)).max(120),
   z.object({ categories: z.array(z.string().trim().min(1).max(60)).max(120) }),
 ]);
-
-function ensureDataDir() {
-  if (!fs.existsSync(DATA_DIR)) {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
-  }
-}
-
-function sanitizeCategories(input: unknown): string[] {
-  if (!Array.isArray(input)) return [];
-  const seen = new Set<string>();
-  const clean: string[] = [];
-  for (const item of input.slice(0, 120)) {
-    if (typeof item !== 'string') continue;
-    const trimmed = item.trim().slice(0, 60);
-    if (!trimmed) continue;
-    const lower = trimmed.toLowerCase();
-    if (lower === 'all' || seen.has(lower)) continue;
-    seen.add(lower);
-    clean.push(trimmed);
-  }
-  return clean;
-}
-
-function readLocalCategories(): string[] {
-  try {
-    ensureDataDir();
-    if (fs.existsSync(CATEGORIES_FILE_PATH)) {
-      const content = fs.readFileSync(CATEGORIES_FILE_PATH, 'utf-8');
-      const parsed = JSON.parse(content);
-      if (Array.isArray(parsed)) return sanitizeCategories(parsed);
-    }
-  } catch (err) {
-    console.warn('Could not read local categories.json:', err);
-  }
-  return DEFAULT_CATEGORIES;
-}
-
-function writeLocalCategories(categories: string[]): void {
-  try {
-    ensureDataDir();
-    fs.writeFileSync(CATEGORIES_FILE_PATH, JSON.stringify(categories, null, 2), 'utf-8');
-  } catch (err) {
-    console.warn('Could not write local categories.json:', err);
-  }
-}
 
 export async function GET(req: NextRequest) {
   try {
     const ip = getClientIp(req);
     const rl = await checkRateLimit({
       key: `categories-get:${ip}`,
-      limit: 120,
+      limit: 160,
       windowMs: 60 * 1000,
     });
     if (!rl.allowed) return rateLimitResponse(rl.retryAfterSeconds);
 
-    let categories = readLocalCategories();
+    const { categories, etag } = await getCategoriesCached();
+    const headers = new Headers({
+      ETag: etag,
+      'Cache-Control': 'public, max-age=30, stale-while-revalidate=120',
+      Vary: 'Accept-Encoding',
+    });
 
-    if (isR2Configured()) {
-      try {
-        const r2Categories = await downloadJsonFromR2<string[]>(R2_APP_DATA.CATEGORIES);
-        if (Array.isArray(r2Categories)) {
-          categories = sanitizeCategories(r2Categories);
-          writeLocalCategories(categories);
-        }
-      } catch (err) {
-        console.warn('Failed to sync categories with Cloudflare R2:', err);
-      }
+    const ifNoneMatch = req.headers.get('if-none-match');
+    if (ifNoneMatch && ifNoneMatch === etag) {
+      return new NextResponse(null, { status: 304, headers });
     }
 
-    return NextResponse.json(categories);
+    return NextResponse.json(categories, { headers });
   } catch {
     return NextResponse.json(DEFAULT_CATEGORIES);
   }
@@ -148,13 +76,7 @@ export async function POST(req: NextRequest) {
     }
 
     const raw = Array.isArray(parsed.data) ? parsed.data : parsed.data.categories;
-    const categories = sanitizeCategories(raw);
-
-    writeLocalCategories(categories);
-
-    if (isR2Configured()) {
-      await uploadJsonToR2(R2_APP_DATA.CATEGORIES, categories).catch(() => {});
-    }
+    const categories = await saveCategoriesList(raw);
 
     logSecurityEvent('categories_updated', {
       uid: authResult.user.uid,

@@ -12,9 +12,21 @@ export interface CachedYTDetail {
   cachedAt: number;
 }
 
-// In-memory cache for fast lookups
+const MAX_CACHE_ENTRIES = 800;
+
+// In-memory LRU cache for fast lookups
 const memoryCache = new Map<string, CachedYTDetail>();
 let isLoadedFromStorage = false;
+
+function setLruCacheEntry(key: string, value: CachedYTDetail): void {
+  if (memoryCache.has(key)) {
+    memoryCache.delete(key);
+  } else if (memoryCache.size >= MAX_CACHE_ENTRIES) {
+    const oldestKey = memoryCache.keys().next().value;
+    if (oldestKey !== undefined) memoryCache.delete(oldestKey);
+  }
+  memoryCache.set(key, value);
+}
 
 function normalizeCreatorName(name?: string): string {
   if (!name || !name.trim()) return 'Unknown';
@@ -40,7 +52,7 @@ function loadFromStorage() {
       for (const [key, val] of Object.entries(parsed)) {
         if (val && val.videoId) {
           val.creator = normalizeCreatorName(val.creator);
-          memoryCache.set(key, val);
+          setLruCacheEntry(key, val);
         }
       }
     }
@@ -162,7 +174,7 @@ export async function fetchMissingYouTubeDetails(
 
         for (const [vid, detail] of Object.entries(details)) {
           if (detail) {
-            memoryCache.set(vid, {
+            setLruCacheEntry(vid, {
               videoId: vid,
               title: detail.title,
               creator: normalizeCreatorName(detail.creator),
@@ -208,11 +220,7 @@ export function getCachedYouTubeDetail(
     extractYoutubeVideoId(item.id || '');
   if (!vid) return null;
   const found = memoryCache.get(vid);
-  if (!found) return null;
-  return {
-    ...found,
-    creator: normalizeCreatorName(found.creator),
-  };
+  return found || null;
 }
 
 export function updateCachedYouTubeDetail(
@@ -228,7 +236,7 @@ export function updateCachedYouTubeDetail(
   if (!vid) return;
 
   const existing = memoryCache.get(vid);
-  memoryCache.set(vid, {
+  setLruCacheEntry(vid, {
     videoId: vid,
     title: updates.title !== undefined ? updates.title : existing?.title,
     creator:

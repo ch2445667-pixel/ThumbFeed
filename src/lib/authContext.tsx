@@ -96,20 +96,23 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     ADMIN_EMAILS.some((e) => e.toLowerCase() === user.email?.trim().toLowerCase())
   );
 
+  const value = React.useMemo<AuthContextType>(
+    () => ({
+      user,
+      isAdmin,
+      loading: !mounted || loading,
+      signingIn,
+      error,
+      signIn: handleSignIn,
+      signOut: handleSignOut,
+      getIdToken: getFirebaseIdToken,
+      clearError,
+    }),
+    [user, isAdmin, mounted, loading, signingIn, error, handleSignIn, handleSignOut, clearError]
+  );
+
   return (
-    <AuthContext.Provider
-      value={{
-        user,
-        isAdmin,
-        loading: !mounted || loading,
-        signingIn,
-        error,
-        signIn: handleSignIn,
-        signOut: handleSignOut,
-        getIdToken: getFirebaseIdToken,
-        clearError,
-      }}
-    >
+    <AuthContext.Provider value={value}>
       {children}
     </AuthContext.Provider>
   );

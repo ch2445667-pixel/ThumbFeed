@@ -2,20 +2,28 @@ import { sanitizeSafeImageSrc } from './urlSafety';
 
 export type GlassStyleId = 'liquid' | 'clear' | 'frosted' | 'smoked' | 'prism';
 
+export const IDB_BG_SENTINEL = 'idb://custom-bg';
+
 export interface AppearanceSettings {
   style: GlassStyleId;
   /** Backdrop blur on UI glass surfaces in px (0 - 48) */
   glassBlur: number;
   /** Glass tint / fill intensity percentage (0 - 100) */
   glassOpacity: number;
+  /** Top specular catch-light white glow intensity percentage (0 - 100) */
+  topGlow: number;
+  /** Button & control white glow intensity percentage (0 - 100) */
+  buttonGlow: number;
   /** Blur applied directly to the background image in px (0 - 32) */
   bgBlur: number;
   /** Contrast-preserving dark veil over background image percentage (0 - 80) */
   bgDim: number;
   /** Selected built-in wallpaper preset id */
   wallpaperPreset: string;
-  /** Optional user-supplied custom background image (data URL or https URL) */
+  /** Optional user-supplied custom background image (idb://custom-bg sentinel, https URL, or legacy data URL) */
   customBgImage: string;
+  /** Optional low-overhead mode reducing GPU backdrop blur filters for lower-end devices (default false) */
+  performanceMode: boolean;
 }
 
 export interface GlassStylePreset {
@@ -34,13 +42,16 @@ export interface WallpaperPreset {
   id: string;
   name: string;
   subtitle: string;
+  /** Optional static local wallpaper image path */
+  imageUrl?: string;
   /** Rich multi-layer CSS background (gradients only, zero external hosts) */
   backgroundCss: string;
   /** Swatch background for the Settings picker */
   swatchCss: string;
 }
 
-export const APPEARANCE_STORAGE_KEY = 'thumbfeed_appearance_v2';
+export const APPEARANCE_STORAGE_KEY = 'thumbfeed_appearance_v3';
+const LEGACY_APPEARANCE_STORAGE_KEY = 'thumbfeed_appearance_v2';
 
 export const GLASS_STYLE_PRESETS: GlassStylePreset[] = [
   {
@@ -101,6 +112,18 @@ export const GLASS_STYLE_PRESETS: GlassStylePreset[] = [
 ];
 
 export const WALLPAPER_PRESETS: WallpaperPreset[] = [
+  {
+    id: 'electric-wave',
+    name: 'Electric Wave',
+    subtitle: 'Luminous blue wave',
+    imageUrl: '/assets/aistudio/image_3df111b7.png',
+    backgroundCss: [
+      'radial-gradient(64% 68% at 76% 68%, rgba(0, 128, 255, 0.72) 0%, rgba(0, 56, 220, 0.42) 45%, transparent 80%)',
+      'linear-gradient(135deg, #000000 0%, #02050f 55%, #002375 100%)',
+    ].join(', '),
+    swatchCss:
+      'url(/assets/aistudio/image_3df111b7.png) center / cover no-repeat, linear-gradient(120deg, #000000 0%, #003cff 68%, #00bfff 100%)',
+  },
   {
     id: 'ember-void',
     name: 'Ember Void',
@@ -203,10 +226,13 @@ export const DEFAULT_APPEARANCE: AppearanceSettings = {
   style: 'liquid',
   glassBlur: 24,
   glassOpacity: 42,
+  topGlow: 65,
+  buttonGlow: 65,
   bgBlur: 0,
   bgDim: 8,
-  wallpaperPreset: 'ember-void',
+  wallpaperPreset: 'electric-wave',
   customBgImage: '',
+  performanceMode: false,
 };
 
 const VALID_STYLES = new Set<GlassStyleId>([
@@ -225,6 +251,13 @@ export function clampNumber(value: unknown, min: number, max: number, fallback: 
   return Math.min(max, Math.max(min, Math.round(num)));
 }
 
+export function sanitizeCustomBgValue(rawValue: unknown): string {
+  const raw = typeof rawValue === 'string' ? rawValue.trim() : '';
+  if (!raw) return '';
+  if (raw === IDB_BG_SENTINEL) return IDB_BG_SENTINEL;
+  return sanitizeSafeImageSrc(raw) || '';
+}
+
 export function sanitizeAppearanceSettings(raw: unknown): AppearanceSettings {
   if (!raw || typeof raw !== 'object') {
     return { ...DEFAULT_APPEARANCE };
@@ -241,17 +274,17 @@ export function sanitizeAppearanceSettings(raw: unknown): AppearanceSettings {
       ? obj.wallpaperPreset
       : DEFAULT_APPEARANCE.wallpaperPreset;
 
-  const customBgImageRaw = typeof obj.customBgImage === 'string' ? obj.customBgImage.trim() : '';
-  const safeCustomBg = customBgImageRaw ? sanitizeSafeImageSrc(customBgImageRaw) || '' : '';
-
   return {
     style,
     glassBlur: clampNumber(obj.glassBlur, 0, 48, DEFAULT_APPEARANCE.glassBlur),
     glassOpacity: clampNumber(obj.glassOpacity, 0, 100, DEFAULT_APPEARANCE.glassOpacity),
+    topGlow: clampNumber(obj.topGlow, 0, 100, DEFAULT_APPEARANCE.topGlow),
+    buttonGlow: clampNumber(obj.buttonGlow, 0, 100, DEFAULT_APPEARANCE.buttonGlow),
     bgBlur: clampNumber(obj.bgBlur, 0, 32, DEFAULT_APPEARANCE.bgBlur),
     bgDim: clampNumber(obj.bgDim, 0, 80, DEFAULT_APPEARANCE.bgDim),
     wallpaperPreset,
-    customBgImage: safeCustomBg,
+    customBgImage: sanitizeCustomBgValue(obj.customBgImage),
+    performanceMode: Boolean(obj.performanceMode),
   };
 }
 
@@ -267,6 +300,12 @@ function roundAlpha(n: number): string {
   return Math.min(0.96, Math.max(0.01, n)).toFixed(3).replace(/0+$/, '').replace(/\.$/, '');
 }
 
+function roundGlowAlpha(n: number): string {
+  const clamped = Math.min(0.96, Math.max(0, n));
+  if (clamped < 0.001) return '0';
+  return clamped.toFixed(3).replace(/0+$/, '').replace(/\.$/, '');
+}
+
 /**
  * Pure function translating AppearanceSettings into directional black-and-white
  * liquid glass CSS custom properties applied on `:root` at 60fps.
@@ -274,12 +313,14 @@ function roundAlpha(n: number): string {
 export function computeGlassCssVariables(settings: AppearanceSettings): Record<string, string> {
   const s = sanitizeAppearanceSettings(settings);
   const t = s.glassOpacity / 100; // 0..1 user opacity slider
-  const blur = s.glassBlur;
-  const heavyBlur = Math.min(56, Math.round(blur * 1.35 + 8));
-  const bgScale = s.bgBlur > 0 ? (1 + Math.min(0.14, s.bgBlur * 0.0045)).toFixed(4) : '1';
+  const perf = s.performanceMode;
+  const blur = perf ? 0 : s.glassBlur;
+  const heavyBlur = perf ? 0 : Math.min(56, Math.round(blur * 1.35 + 8));
+  const effBgBlur = perf ? 0 : s.bgBlur;
+  const bgScale = effBgBlur > 0 ? (1 + Math.min(0.14, effBgBlur * 0.0045)).toFixed(4) : '1';
 
   // Optical profile parameters: neutral obsidian black + crisp pure white gradients
-  let saturate = '160%';
+  let saturate = perf ? '100%' : '160%';
   let whiteBoost = 1.0;
   let darkFloor = 1.0;
   let borderAlpha = 0.13 + t * 0.07;
@@ -299,7 +340,7 @@ export function computeGlassCssVariables(settings: AppearanceSettings): Record<s
   let pillBgAlpha = 0.20 + t * 0.26;
 
   if (s.style === 'clear') {
-    saturate = '140%';
+    saturate = perf ? '100%' : '140%';
     whiteBoost = 1.05;
     darkFloor = 0.55;
     borderAlpha = 0.18 + t * 0.08;
@@ -317,7 +358,7 @@ export function computeGlassCssVariables(settings: AppearanceSettings): Record<s
     popoverAlpha = 0.44 + t * 0.28;
     pillBgAlpha = 0.08 + t * 0.16;
   } else if (s.style === 'frosted') {
-    saturate = '195%';
+    saturate = perf ? '100%' : '195%';
     whiteBoost = 1.55;
     darkFloor = 0.85;
     borderAlpha = 0.20 + t * 0.08;
@@ -335,7 +376,7 @@ export function computeGlassCssVariables(settings: AppearanceSettings): Record<s
     popoverAlpha = 0.58 + t * 0.26;
     pillBgAlpha = 0.22 + t * 0.24;
   } else if (s.style === 'smoked') {
-    saturate = '125%';
+    saturate = perf ? '100%' : '125%';
     whiteBoost = 0.55;
     darkFloor = 1.25;
     borderAlpha = 0.10 + t * 0.05;
@@ -353,7 +394,7 @@ export function computeGlassCssVariables(settings: AppearanceSettings): Record<s
     popoverAlpha = 0.78 + t * 0.16;
     pillBgAlpha = 0.40 + t * 0.28;
   } else if (s.style === 'prism') {
-    saturate = '215%';
+    saturate = perf ? '100%' : '215%';
     whiteBoost = 1.45;
     darkFloor = 0.90;
     borderAlpha = 0.22 + t * 0.08;
@@ -372,10 +413,21 @@ export function computeGlassCssVariables(settings: AppearanceSettings): Record<s
     pillBgAlpha = 0.16 + t * 0.22;
   }
 
+  // In Performance Mode, gently increase translucent tint opacity so controls stay readable without backdrop-filter blur.
+  if (perf) {
+    sidebarAlpha = Math.min(0.92, sidebarAlpha + 0.18);
+    headerAlpha = Math.min(0.88, headerAlpha + 0.22);
+    modalAlpha = Math.min(0.94, modalAlpha + 0.18);
+    popoverAlpha = Math.min(0.95, popoverAlpha + 0.16);
+    controlAlpha = Math.min(0.82, controlAlpha + 0.16);
+  }
+
   // Directional dual black & white liquid glass gradients (CutSheet optical physics):
-  // Softened white top catch-light (65% intensity) fading smoothly into deep obsidian shading.
-  const WHITE_GLOW_SCALE = 0.65;
-  const wTop = (base: number) => roundAlpha(base * whiteBoost * WHITE_GLOW_SCALE);
+  // Top catch-light and button/control white glow scale independently (0-100%, default 65%).
+  const topScale = s.topGlow / 100;
+  const buttonScale = s.buttonGlow / 100;
+  const wTop = (base: number) => roundGlowAlpha(base * whiteBoost * topScale);
+  const wBtn = (base: number) => roundGlowAlpha(base * whiteBoost * buttonScale);
   const bDeep = (base: number) => roundAlpha(base * darkFloor);
 
   const sidebarGradient = `linear-gradient(180deg, rgba(255, 255, 255, ${wTop(0.075)}) 0%, rgba(16, 17, 22, ${roundAlpha(sidebarAlpha * 0.85)}) 18%, rgba(8, 8, 11, ${roundAlpha(sidebarAlpha * 1.05)}) 66%, rgba(3, 3, 5, ${roundAlpha(Math.min(0.94, sidebarAlpha * 1.22))}) 100%)`;
@@ -384,9 +436,9 @@ export function computeGlassCssVariables(settings: AppearanceSettings): Record<s
 
   const headerGradient = `linear-gradient(180deg, rgba(255, 255, 255, ${wTop(0.055)}) 0%, rgba(10, 10, 14, ${roundAlpha(headerAlpha * 0.72)}) 55%, rgba(0, 0, 0, ${roundAlpha(headerAlpha)}) 100%)`;
 
-  const controlGradient = `linear-gradient(180deg, rgba(255, 255, 255, ${wTop(0.16)}) 0%, rgba(255, 255, 255, ${wTop(0.05)}) 46%, rgba(0, 0, 0, ${bDeep(0.18 + t * 0.12)}) 100%)`;
+  const controlGradient = `linear-gradient(180deg, rgba(255, 255, 255, ${wBtn(0.16)}) 0%, rgba(255, 255, 255, ${wBtn(0.05)}) 46%, rgba(0, 0, 0, ${bDeep(0.18 + t * 0.12)}) 100%)`;
 
-  const controlHoverGradient = `linear-gradient(180deg, rgba(255, 255, 255, ${wTop(0.24)}) 0%, rgba(255, 255, 255, ${wTop(0.09)}) 48%, rgba(0, 0, 0, ${bDeep(0.14 + t * 0.10)}) 100%)`;
+  const controlHoverGradient = `linear-gradient(180deg, rgba(255, 255, 255, ${wBtn(0.24)}) 0%, rgba(255, 255, 255, ${wBtn(0.09)}) 48%, rgba(0, 0, 0, ${bDeep(0.14 + t * 0.10)}) 100%)`;
 
   const inputGradient = `linear-gradient(180deg, rgba(0, 0, 0, ${bDeep(0.42 + t * 0.16)}) 0%, rgba(10, 10, 14, ${bDeep(0.26 + t * 0.14)}) 100%)`;
 
@@ -394,7 +446,7 @@ export function computeGlassCssVariables(settings: AppearanceSettings): Record<s
 
   const cardHoverGradient = `linear-gradient(180deg, rgba(255, 255, 255, ${wTop(0.11)}) 0%, rgba(16, 16, 22, ${roundAlpha(cardHoverAlpha * 0.72)}) 36%, rgba(4, 4, 6, ${roundAlpha(cardHoverAlpha * 1.12)}) 100%)`;
 
-  const activeGradient = `linear-gradient(180deg, rgba(255, 255, 255, ${wTop(0.22)}) 0%, rgba(255, 255, 255, ${wTop(0.10)}) 48%, rgba(0, 0, 0, ${bDeep(0.14)}) 100%)`;
+  const activeGradient = `linear-gradient(180deg, rgba(255, 255, 255, ${wBtn(0.22)}) 0%, rgba(255, 255, 255, ${wBtn(0.10)}) 48%, rgba(0, 0, 0, ${bDeep(0.14)}) 100%)`;
 
   const modalGradient = `linear-gradient(180deg, rgba(255, 255, 255, ${wTop(0.095)}) 0%, rgba(12, 12, 16, ${roundAlpha(modalAlpha * 0.88)}) 18%, rgba(6, 6, 9, ${roundAlpha(Math.min(0.94, modalAlpha * 1.12))}) 100%)`;
 
@@ -430,18 +482,25 @@ export function computeGlassCssVariables(settings: AppearanceSettings): Record<s
     '--glass-grad-modal': modalGradient,
     '--glass-grad-popover': popoverGradient,
 
-    '--glass-pill-active-bg': `rgba(255, 255, 255, ${wTop(0.18)})`,
+    '--glass-pill-active-bg': `rgba(255, 255, 255, ${wBtn(0.18)})`,
     '--glass-pill-active-border': `rgba(255, 255, 255, ${roundAlpha(borderStrongAlpha)})`,
     '--glass-pill-active-text': '#ffffff',
 
     '--glass-border': `rgba(255, 255, 255, ${roundAlpha(borderAlpha)})`,
     '--glass-border-strong': `rgba(255, 255, 255, ${roundAlpha(borderStrongAlpha)})`,
-    '--glass-specular': `rgba(255, 255, 255, ${roundAlpha(specularTopAlpha * WHITE_GLOW_SCALE)})`,
+    '--glass-specular': `rgba(255, 255, 255, ${roundGlowAlpha(specularTopAlpha * topScale)})`,
+    '--glass-specular-control': `rgba(255, 255, 255, ${roundGlowAlpha(specularTopAlpha * buttonScale)})`,
+    '--glass-specular-control-hover': `rgba(255, 255, 255, ${wBtn(0.36)})`,
+    '--glass-specular-workspace': `rgba(255, 255, 255, ${wTop(0.18)})`,
+    '--glass-specular-header': `rgba(255, 255, 255, ${wTop(0.14)})`,
+    '--glass-specular-card': `rgba(255, 255, 255, ${wTop(0.16)})`,
+    '--glass-specular-card-hover': `rgba(255, 255, 255, ${wTop(0.28)})`,
+    '--glass-specular-input': `rgba(255, 255, 255, ${wTop(0.06)})`,
     '--glass-specular-bottom': `rgba(0, 0, 0, ${roundAlpha(specularBottomAlpha)})`,
     '--glass-sheen': controlGradient,
     '--glass-shadow': '0 14px 40px -12px rgba(0, 0, 0, 0.65)',
 
-    '--bg-blur': `${s.bgBlur}px`,
+    '--bg-blur': `${effBgBlur}px`,
     '--bg-dim': (s.bgDim / 100).toFixed(2),
     '--bg-scale': bgScale,
   };
@@ -451,8 +510,24 @@ export function loadAppearanceSettings(): AppearanceSettings {
   if (typeof window === 'undefined') return { ...DEFAULT_APPEARANCE };
   try {
     const raw = window.localStorage.getItem(APPEARANCE_STORAGE_KEY);
-    if (!raw) return { ...DEFAULT_APPEARANCE };
-    return sanitizeAppearanceSettings(JSON.parse(raw));
+    if (raw) {
+      return sanitizeAppearanceSettings(JSON.parse(raw));
+    }
+
+    // One-time migration from v2: keep all user sliders/custom backgrounds,
+    // and upgrade the untouched previous default ('ember-void') to the new default.
+    const legacyRaw = window.localStorage.getItem(LEGACY_APPEARANCE_STORAGE_KEY);
+    if (legacyRaw) {
+      const legacyParsed = JSON.parse(legacyRaw) as Record<string, unknown> | null;
+      const migrated = sanitizeAppearanceSettings(legacyParsed);
+      if (migrated.wallpaperPreset === 'ember-void' && !migrated.customBgImage) {
+        migrated.wallpaperPreset = DEFAULT_APPEARANCE.wallpaperPreset;
+      }
+      window.localStorage.setItem(APPEARANCE_STORAGE_KEY, JSON.stringify(migrated));
+      return migrated;
+    }
+
+    return { ...DEFAULT_APPEARANCE };
   } catch {
     return { ...DEFAULT_APPEARANCE };
   }
@@ -483,10 +558,10 @@ const ALLOWED_BG_UPLOAD_MIME = new Set([
 ]);
 
 /**
- * Compresses and resizes a user-uploaded background image on the client so it
- * renders smoothly at full HD while fitting comfortably inside localStorage.
+ * Compresses and resizes a user-uploaded background image into an optimized
+ * binary Blob sized cleanly to the user's screen (max 1920x1080) for IndexedDB storage.
  */
-export async function compressBackgroundFile(file: File): Promise<string> {
+export async function compressBackgroundToBlob(file: File): Promise<Blob> {
   if (!file || !ALLOWED_BG_UPLOAD_MIME.has(file.type.toLowerCase())) {
     throw new Error('Please upload a PNG, JPG, or WebP image.');
   }
@@ -503,8 +578,12 @@ export async function compressBackgroundFile(file: File): Promise<string> {
       el.src = objectUrl;
     });
 
-    const maxW = 1920;
-    const maxH = 1080;
+    const viewportMaxW =
+      typeof window !== 'undefined'
+        ? Math.min(1920, Math.max(1280, Math.round(window.innerWidth * Math.min(window.devicePixelRatio || 1, 1.5))))
+        : 1920;
+    const maxW = viewportMaxW;
+    const maxH = Math.round((maxW * 9) / 16);
     const scale = Math.min(1, maxW / img.naturalWidth, maxH / img.naturalHeight);
     const width = Math.max(1, Math.round(img.naturalWidth * scale));
     const height = Math.max(1, Math.round(img.naturalHeight * scale));
@@ -516,20 +595,40 @@ export async function compressBackgroundFile(file: File): Promise<string> {
     if (!ctx) throw new Error('Canvas is unavailable in this browser.');
     ctx.drawImage(img, 0, 0, width, height);
 
-    let dataUrl = canvas.toDataURL('image/webp', 0.82);
-    if (!dataUrl.startsWith('data:image/webp')) {
-      dataUrl = canvas.toDataURL('image/jpeg', 0.82);
-    }
-    if (dataUrl.length > 1_600_000) {
-      dataUrl = canvas.toDataURL('image/jpeg', 0.68);
-    }
+    const toBlob = (mime: string, quality: number) =>
+      new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, mime, quality));
 
-    const safe = sanitizeSafeImageSrc(dataUrl);
-    if (!safe) {
-      throw new Error('Processed image could not be validated.');
+    let blob = await toBlob('image/webp', 0.82);
+    if (!blob || blob.type !== 'image/webp') {
+      blob = await toBlob('image/jpeg', 0.82);
     }
-    return safe;
+    if (blob && blob.size > 1_200_000) {
+      const smaller = await toBlob('image/jpeg', 0.7);
+      if (smaller) blob = smaller;
+    }
+    if (!blob) {
+      throw new Error('Could not encode background image.');
+    }
+    return blob;
   } finally {
     URL.revokeObjectURL(objectUrl);
   }
+}
+
+export async function compressBackgroundFile(file: File): Promise<string> {
+  const blob = await compressBackgroundToBlob(file);
+  const dataUrl = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') resolve(reader.result);
+      else reject(new Error('Failed to encode background image.'));
+    };
+    reader.onerror = () => reject(new Error('Failed to read encoded background image.'));
+    reader.readAsDataURL(blob);
+  });
+  const safe = sanitizeSafeImageSrc(dataUrl);
+  if (!safe) {
+    throw new Error('Processed image could not be validated.');
+  }
+  return safe;
 }

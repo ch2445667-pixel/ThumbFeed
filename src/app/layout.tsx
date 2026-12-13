@@ -1,27 +1,29 @@
 import type { Metadata, Viewport } from "next";
-import { Outfit, JetBrains_Mono } from "next/font/google";
+import { Urbanist } from "next/font/google";
 import "./globals.css";
 import { AuthProvider } from "@/lib/authContext";
 import { QueryProvider } from "@/lib/QueryProvider";
 import { AppearanceProvider } from "@/lib/appearanceContext";
 import { GlassBackdrop } from "@/components/GlassBackdrop";
+import { InitialLoader } from "@/components/InitialLoader";
 
-const geistSans = Outfit({
+const urbanist = Urbanist({
   subsets: ["latin"],
-  variable: "--font-geist-sans",
+  weight: ["300", "400", "500", "600", "700", "800"],
+  variable: "--font-urbanist",
   display: "swap",
-});
-
-const geistMono = JetBrains_Mono({
-  subsets: ["latin"],
-  variable: "--font-geist-mono",
-  display: "swap",
-  weight: ["400", "500", "600"],
 });
 
 export const metadata: Metadata = {
   title: "ThumbFeed",
   description: "High-CTR YouTube and Pinterest thumbnail inspiration gallery with multi-image clipboard paste, bulk extraction, cloud auto-sync, and smart tagging.",
+  icons: {
+    icon: [
+      { url: "/assets/aistudio/Pixels_69326c89.svg", type: "image/svg+xml" },
+    ],
+    shortcut: "/assets/aistudio/Pixels_69326c89.svg",
+    apple: "/assets/aistudio/Pixels_69326c89.svg",
+  },
   openGraph: {
     title: "ThumbFeed",
     description: "High-CTR YouTube and Pinterest thumbnail inspiration gallery with multi-image clipboard paste, bulk extraction, cloud auto-sync, and smart tagging.",
@@ -43,16 +45,10 @@ export default function RootLayout({
   return (
     <html
       lang="en"
-      className={`${geistSans.variable} ${geistMono.variable} dark`}
+      className={`${urbanist.variable} dark`}
       suppressHydrationWarning
     >
       <head>
-        <link rel="preconnect" href="https://fonts.googleapis.com" />
-        <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
-        <link
-          rel="stylesheet"
-          href="https://fonts.googleapis.com/css2?family=Google+Sans:wght@700&display=swap"
-        />
         <script
           dangerouslySetInnerHTML={{
             __html: `
@@ -70,7 +66,11 @@ export default function RootLayout({
           }}
         />
       </head>
-      <body className="bg-[#040406] text-white antialiased">
+      <body
+        className={`${urbanist.className} bg-[#040406] text-white antialiased`}
+        suppressHydrationWarning
+      >
+        <InitialLoader />
         <AuthProvider>
           <QueryProvider>
             <AppearanceProvider>

@@ -9,12 +9,13 @@ import {
   SlidersHorizontal,
   Image as ImageIcon,
   Loader2,
+  Gauge,
 } from 'lucide-react';
 import { useAppearance } from '../lib/appearanceContext';
 import {
   GLASS_STYLE_PRESETS,
   WALLPAPER_PRESETS,
-  compressBackgroundFile,
+  compressBackgroundToBlob,
   type GlassStyleId,
 } from '../lib/appearance';
 import { sanitizeSafeImageSrc } from '../lib/urlSafety';
@@ -32,7 +33,10 @@ export const GlassAppearanceControls: React.FC<GlassAppearanceControlsProps> = (
 }) => {
   const {
     settings,
+    resolvedBgUrl,
     updateSettings,
+    setCustomBackgroundBlob,
+    clearCustomBackground,
     selectGlassStyle,
     storageWarning,
     clearStorageWarning,
@@ -62,8 +66,8 @@ export const GlassAppearanceControls: React.FC<GlassAppearanceControlsProps> = (
     clearStorageWarning();
     setIsProcessingImage(true);
     try {
-      const dataUrl = await compressBackgroundFile(file);
-      updateSettings({ customBgImage: dataUrl });
+      const blob = await compressBackgroundToBlob(file);
+      await setCustomBackgroundBlob(blob);
       setUrlInput('');
     } catch (err) {
       setUploadError(err instanceof Error ? err.message : 'Failed to load image.');
@@ -78,7 +82,7 @@ export const GlassAppearanceControls: React.FC<GlassAppearanceControlsProps> = (
     clearStorageWarning();
     const trimmed = urlInput.trim();
     if (!trimmed) {
-      updateSettings({ customBgImage: '' });
+      clearCustomBackground();
       return;
     }
     const safe = sanitizeSafeImageSrc(trimmed);
@@ -93,13 +97,48 @@ export const GlassAppearanceControls: React.FC<GlassAppearanceControlsProps> = (
     setUploadError(null);
     clearStorageWarning();
     setUrlInput('');
-    updateSettings({ customBgImage: '' });
+    clearCustomBackground();
   };
 
-  const safeCustomPreview = sanitizeSafeImageSrc(settings.customBgImage);
+  const hasCustomPreview = Boolean(resolvedBgUrl);
 
   return (
     <div className="space-y-6">
+      {/* SECTION 0: PERFORMANCE MODE (OFF BY DEFAULT) */}
+      <section className="flex items-center justify-between gap-3 p-3 rounded-[14px] border border-white/[0.10] bg-white/[0.035]">
+        <div className="flex items-start gap-2.5 min-w-0">
+          <div className="w-7 h-7 rounded-[9px] bg-white/[0.07] border border-white/15 flex items-center justify-center text-white/80 shrink-0 mt-0.5">
+            <Gauge className="w-3.5 h-3.5" />
+          </div>
+          <div className="min-w-0">
+            <div className="text-xs font-semibold text-white">Performance Mode</div>
+            <p className="text-[10.5px] text-white/55 leading-snug">
+              Reduces live background blur effects for faster rendering on lower-power devices.
+            </p>
+          </div>
+        </div>
+        <button
+          type="button"
+          role="switch"
+          aria-checked={settings.performanceMode}
+          data-testid="performance-mode-switch"
+          onClick={() => updateSettings({ performanceMode: !settings.performanceMode })}
+          className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition-colors cursor-pointer ${
+            settings.performanceMode
+              ? 'bg-white border-white'
+              : 'bg-white/15 border-white/25'
+          }`}
+        >
+          <span
+            className={`inline-block h-3.5 w-3.5 rounded-full transition-transform ${
+              settings.performanceMode
+                ? 'translate-x-4 bg-black'
+                : 'translate-x-0.5 bg-white'
+            }`}
+          />
+        </button>
+      </section>
+
       {/* SECTION 1: GLASS STYLE SELECTOR */}
       <section className="space-y-2.5">
         <div className="flex items-center justify-between">
@@ -143,8 +182,12 @@ export const GlassAppearanceControls: React.FC<GlassAppearanceControlsProps> = (
                     style={{
                       background: preset.previewTint,
                       border: `1px solid ${preset.previewBorder}`,
-                      backdropFilter: `blur(${Math.min(14, Math.round(preset.defaultBlur / 2))}px)`,
-                      WebkitBackdropFilter: `blur(${Math.min(14, Math.round(preset.defaultBlur / 2))}px)`,
+                      backdropFilter: settings.performanceMode
+                        ? 'none'
+                        : `blur(${Math.min(14, Math.round(preset.defaultBlur / 2))}px)`,
+                      WebkitBackdropFilter: settings.performanceMode
+                        ? 'none'
+                        : `blur(${Math.min(14, Math.round(preset.defaultBlur / 2))}px)`,
                       boxShadow:
                         'inset 0 1px 0 rgba(255,255,255,0.182), inset 0 -1px 0 rgba(0,0,0,0.35)',
                     }}
@@ -224,6 +267,52 @@ export const GlassAppearanceControls: React.FC<GlassAppearanceControlsProps> = (
           />
         </div>
 
+        {/* Top White Specular Glow */}
+        <div className="space-y-1.5">
+          <div className="flex items-center justify-between text-xs">
+            <label htmlFor="slider-top-glow" className="text-white/85 font-medium">
+              Top White Glow
+            </label>
+            <span className="font-mono text-[11px] tabular text-white/65">
+              {settings.topGlow}%
+            </span>
+          </div>
+          <input
+            id="slider-top-glow"
+            data-testid="slider-top-glow"
+            type="range"
+            min={0}
+            max={100}
+            step={1}
+            value={settings.topGlow}
+            onChange={(e) => updateSettings({ topGlow: Number(e.target.value) })}
+            className="zoom-range-slider w-full h-1.5 rounded-full bg-white/15 accent-white cursor-pointer"
+          />
+        </div>
+
+        {/* Button White Glow */}
+        <div className="space-y-1.5">
+          <div className="flex items-center justify-between text-xs">
+            <label htmlFor="slider-button-glow" className="text-white/85 font-medium">
+              Button White Glow
+            </label>
+            <span className="font-mono text-[11px] tabular text-white/65">
+              {settings.buttonGlow}%
+            </span>
+          </div>
+          <input
+            id="slider-button-glow"
+            data-testid="slider-button-glow"
+            type="range"
+            min={0}
+            max={100}
+            step={1}
+            value={settings.buttonGlow}
+            onChange={(e) => updateSettings({ buttonGlow: Number(e.target.value) })}
+            className="zoom-range-slider w-full h-1.5 rounded-full bg-white/15 accent-white cursor-pointer"
+          />
+        </div>
+
         {/* Background Softness / Blur */}
         <div className="space-y-1.5">
           <div className="flex items-center justify-between text-xs">
@@ -279,7 +368,7 @@ export const GlassAppearanceControls: React.FC<GlassAppearanceControlsProps> = (
             </h3>
           </div>
 
-          {safeCustomPreview && (
+          {hasCustomPreview && (
             <button
               type="button"
               onClick={handleRemoveCustomBg}
@@ -299,11 +388,11 @@ export const GlassAppearanceControls: React.FC<GlassAppearanceControlsProps> = (
           className="hidden"
         />
 
-        {safeCustomPreview ? (
+        {hasCustomPreview ? (
           <div className="relative rounded-[14px] overflow-hidden border border-white/20 aspect-[16/7] bg-black/40">
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
-              src={safeCustomPreview}
+              src={resolvedBgUrl}
               alt="Custom background preview"
               referrerPolicy="no-referrer"
               className="w-full h-full object-cover"
@@ -316,7 +405,7 @@ export const GlassAppearanceControls: React.FC<GlassAppearanceControlsProps> = (
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
                 disabled={isProcessingImage}
-                className="px-2.5 py-1 rounded-lg bg-white/15 hover:bg-white/25 backdrop-blur-md border border-white/20 text-[11px] font-medium text-white transition-colors cursor-pointer"
+                className="px-2.5 py-1 rounded-lg bg-white/15 hover:bg-white/25 border border-white/20 text-[11px] font-medium text-white transition-colors cursor-pointer"
               >
                 Replace
               </button>
@@ -381,7 +470,7 @@ export const GlassAppearanceControls: React.FC<GlassAppearanceControlsProps> = (
           <div className="grid grid-cols-2 gap-2">
             {WALLPAPER_PRESETS.map((preset) => {
               const isPresetActive =
-                !safeCustomPreview && settings.wallpaperPreset === preset.id;
+                !hasCustomPreview && settings.wallpaperPreset === preset.id;
               return (
                 <button
                   key={preset.id}
@@ -392,10 +481,8 @@ export const GlassAppearanceControls: React.FC<GlassAppearanceControlsProps> = (
                     setUploadError(null);
                     clearStorageWarning();
                     setUrlInput('');
-                    updateSettings({
-                      wallpaperPreset: preset.id,
-                      customBgImage: '',
-                    });
+                    clearCustomBackground();
+                    updateSettings({ wallpaperPreset: preset.id });
                   }}
                   className={`group flex items-center gap-2.5 p-2 rounded-[12px] border text-left transition-all cursor-pointer ${
                     isPresetActive

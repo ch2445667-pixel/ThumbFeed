@@ -209,9 +209,10 @@ export async function verifyFirebaseIdToken(idToken: string): Promise<VerifiedUs
 }
 
 export function extractBearerToken(req: NextRequest | Request): string | null {
-  const authHeader = req.headers.get('authorization') || req.headers.get('Authorization') || '';
-  if (!authHeader.startsWith('Bearer ')) return null;
-  const token = authHeader.slice('Bearer '.length).trim();
+  const authHeader = (req.headers.get('authorization') || req.headers.get('Authorization') || '').trim();
+  const match = authHeader.match(/^bearer\s+(.+)$/i);
+  if (!match) return null;
+  const token = match[1].trim();
   return token.length > 20 ? token : null;
 }
 

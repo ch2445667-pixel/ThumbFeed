@@ -55,9 +55,19 @@ const config: Config = {
         brand: "var(--brand)",
       },
       fontFamily: {
-        sans: ["var(--font-geist-sans)", "-apple-system", "BlinkMacSystemFont", "system-ui", "sans-serif"],
-        logo: ["var(--font-brand)", "var(--font-geist-sans)", "system-ui", "sans-serif"],
-        mono: ["var(--font-geist-mono)", "ui-monospace", "monospace"],
+        sans: ["var(--font-urbanist)", "-apple-system", "BlinkMacSystemFont", "system-ui", "sans-serif"],
+        logo: ["var(--font-urbanist)", "system-ui", "sans-serif"],
+        mono: ["var(--font-urbanist)", "system-ui", "sans-serif"],
+        display: ["var(--font-urbanist)", "system-ui", "sans-serif"],
+        serif: ["var(--font-urbanist)", "system-ui", "sans-serif"],
+      },
+      letterSpacing: {
+        tighter: "-0.025em",
+        tight: "-0.015em",
+        normal: "-0.008em",
+        wide: "0.015em",
+        wider: "0.04em",
+        widest: "0.08em",
       },
       // Crisp stepped radius scale matching obsidian design tokens
       borderRadius: {

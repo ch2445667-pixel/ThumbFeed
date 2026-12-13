@@ -46,8 +46,11 @@ export function getAllCategories(): string[] {
   }
 }
 
+let bypassCategoriesCacheUntil = 0;
+
 export async function syncCategoriesToServer(categories: string[]): Promise<void> {
   if (typeof window === 'undefined') return;
+  bypassCategoriesCacheUntil = Date.now() + 20_000;
   try {
     const { getFirebaseIdToken } = await import('./firebase');
     const token = await getFirebaseIdToken();
@@ -68,7 +71,9 @@ export async function syncCategoriesToServer(categories: string[]): Promise<void
 export async function syncCategoriesFromServer(): Promise<string[]> {
   if (typeof window === 'undefined') return DEFAULT_CATEGORIES;
   try {
-    const res = await fetch('/api/categories');
+    const res = await fetch('/api/categories', {
+      cache: Date.now() < bypassCategoriesCacheUntil ? 'no-store' : 'default',
+    });
     if (res.ok) {
       const serverCats = await res.json();
       if (Array.isArray(serverCats)) {

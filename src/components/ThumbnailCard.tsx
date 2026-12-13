@@ -1,13 +1,18 @@
 'use client';
 
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useMemo, useSyncExternalStore } from 'react';
 import { Trash2, Bookmark, Check, Plus, Folder, X, ImageOff } from 'lucide-react';
 import { ThumbnailItem, CollectionBoard } from '../lib/types';
 import { getCachedYouTubeDetail, resolveThumbnailDisplayMeta } from '../lib/youtubeMetadataCache';
 import { formatShortViews } from '../lib/formatViews';
 import { getStoredCollections, toggleThumbnailInCollection, saveCollection } from '../lib/storage';
 import { sanitizeSafeImageSrc } from '../lib/urlSafety';
-import { useAuth } from '../lib/authContext';
+import {
+  getResponsiveCardImageUrl,
+  isImageLoaded,
+  markImageLoaded,
+  markImageFailed,
+} from '../lib/imagePreload';
 
 interface ThumbnailCardProps {
   item: ThumbnailItem;
@@ -15,8 +20,21 @@ interface ThumbnailCardProps {
   onDelete?: (item: ThumbnailItem) => void;
   index?: number;
   showCardInfo?: boolean;
+  cardWidthPx?: number;
   collections?: CollectionBoard[];
   onCollectionsChange?: (cols: CollectionBoard[]) => void;
+  isSignedIn?: boolean;
+  onSignIn?: () => void;
+}
+
+const emptySubscribe = () => () => {};
+
+function useIsClient(): boolean {
+  return useSyncExternalStore(
+    emptySubscribe,
+    () => true,
+    () => false
+  );
 }
 
 function formatTimeAgo(dateStr?: string): string {
@@ -27,7 +45,7 @@ function formatTimeAgo(dateStr?: string): string {
     const diff = (Date.now() - d) / 1000;
     if (diff < 60) return 'just now';
     if (diff < 3600) return `${Math.floor(diff / 60)}m ago`;
-    if (diff < 86400) return `${Math.floor(diff / 3600)}d ago`;
+    if (diff < 86400) return `${Math.floor(diff / 3600)}h ago`;
     if (diff < 604800) return `${Math.floor(diff / 86400)}d ago`;
     if (diff < 2592000) return `${Math.floor(diff / 604800)}w ago`;
     if (diff < 31536000) return `${Math.floor(diff / 2592000)}mo ago`;
@@ -43,23 +61,40 @@ export const ThumbnailCard = React.memo<ThumbnailCardProps>(({
   onDelete,
   index = 0,
   showCardInfo = false,
+  cardWidthPx = 340,
   collections: propCollections,
   onCollectionsChange,
+  isSignedIn = false,
+  onSignIn,
 }) => {
-  const { user, signIn } = useAuth();
-  const [mounted, setMounted] = useState(false);
   const [isBoardMenuOpen, setIsBoardMenuOpen] = useState(false);
   const [justSaved, setJustSaved] = useState(false);
   const [isCreatingBoard, setIsCreatingBoard] = useState(false);
   const [newBoardName, setNewBoardName] = useState('');
   const [localCollections, setLocalCollections] = useState<CollectionBoard[]>([]);
-  const [imgSrc, setImgSrc] = useState<string>(() => sanitizeSafeImageSrc(item.thumbSmallUrl || item.imageUrl) || '');
+
+  const isClient = useIsClient();
+  const dpr = isClient ? window.devicePixelRatio || 1 : 1;
+  const preferredSrc = useMemo(
+    () => getResponsiveCardImageUrl(item, cardWidthPx, dpr),
+    [item, cardWidthPx, dpr]
+  );
+  const fullSafeUrl = useMemo(
+    () => sanitizeSafeImageSrc(item.imageUrl) || '',
+    [item.imageUrl]
+  );
+
+  const [imgSrc, setImgSrc] = useState<string>(preferredSrc);
+  const [imgLoaded, setImgLoaded] = useState<boolean>(() =>
+    isClient ? isImageLoaded(preferredSrc) : false
+  );
   const [imgFailed, setImgFailed] = useState(false);
+
   const boardMenuRef = useRef<HTMLDivElement>(null);
   const savedTimerRef = useRef<number | null>(null);
+  const imgRef = useRef<HTMLImageElement>(null);
 
   useEffect(() => {
-    setMounted(true);
     if (!propCollections) {
       setLocalCollections(getStoredCollections());
     }
@@ -74,9 +109,34 @@ export const ThumbnailCard = React.memo<ThumbnailCardProps>(({
   }, []);
 
   useEffect(() => {
-    setImgSrc(sanitizeSafeImageSrc(item.thumbSmallUrl || item.imageUrl) || '');
+    setImgSrc(preferredSrc);
+    setImgLoaded(isImageLoaded(preferredSrc));
     setImgFailed(false);
-  }, [item.id, item.thumbSmallUrl, item.imageUrl]);
+  }, [preferredSrc]);
+
+  // Handle cached images that finished decoding before onLoad attached
+  useEffect(() => {
+    const el = imgRef.current;
+    if (el && el.complete && el.naturalWidth > 0 && imgSrc) {
+      markImageLoaded(imgSrc);
+      setImgLoaded(true);
+    }
+  }, [imgSrc]);
+
+  // Recover gracefully if an optimized variant stalls silently before onload/onerror
+  useEffect(() => {
+    if (!imgSrc || imgLoaded || imgFailed) return;
+    const timer = window.setTimeout(() => {
+      markImageFailed(imgSrc);
+      if (fullSafeUrl && imgSrc !== fullSafeUrl) {
+        setImgSrc(fullSafeUrl);
+        setImgLoaded(isImageLoaded(fullSafeUrl));
+      } else {
+        setImgFailed(true);
+      }
+    }, 8000);
+    return () => window.clearTimeout(timer);
+  }, [imgSrc, imgLoaded, imgFailed, fullSafeUrl]);
 
   // Click outside or Escape to close board menu
   useEffect(() => {
@@ -116,7 +176,7 @@ export const ThumbnailCard = React.memo<ThumbnailCardProps>(({
   };
 
   const handleToggleBoard = (boardId: string) => {
-    if (!user) return;
+    if (!isSignedIn) return;
     const wasInBoard = activeCollections.find((b) => b.id === boardId)?.thumbnailIds.includes(item.id);
     const updated = toggleThumbnailInCollection(boardId, item.id);
     setLocalCollections(updated);
@@ -130,7 +190,7 @@ export const ThumbnailCard = React.memo<ThumbnailCardProps>(({
 
   const handleCreateAndAddBoard = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!user || !newBoardName.trim()) return;
+    if (!isSignedIn || !newBoardName.trim()) return;
     const newId =
       typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
         ? `board-${crypto.randomUUID().slice(0, 8)}`
@@ -151,7 +211,7 @@ export const ThumbnailCard = React.memo<ThumbnailCardProps>(({
     triggerSavedFeedback();
   };
 
-  const cachedYT = mounted ? getCachedYouTubeDetail(item) : null;
+  const cachedYT = isClient ? getCachedYouTubeDetail(item) : null;
   const resolved = resolveThumbnailDisplayMeta(item, cachedYT);
 
   const displayCreator = resolved.creator;
@@ -161,16 +221,14 @@ export const ThumbnailCard = React.memo<ThumbnailCardProps>(({
   const shortViews = formatShortViews(resolved.views);
   const displayViews = shortViews ? `${shortViews} views` : '';
 
-  const displayTime = resolved.publishedTime || formatTimeAgo(item.createdAt);
+  const displayTime =
+    resolved.publishedTime || (isClient ? formatTimeAgo(item.createdAt) : '');
 
-  // Metadata line matching Image 2 reference: "Channel • 16.4K views • 3mo ago"
   const metaParts: string[] = [];
   if (displayCreator) metaParts.push(displayCreator);
   if (displayViews) metaParts.push(displayViews);
   if (displayTime) metaParts.push(displayTime);
   const metaLine = metaParts.join('  •  ');
-
-  const fullSafeUrl = sanitizeSafeImageSrc(item.imageUrl);
 
   return (
     <div
@@ -188,32 +246,56 @@ export const ThumbnailCard = React.memo<ThumbnailCardProps>(({
         }
       }}
       suppressHydrationWarning
-      className={`group relative w-full cursor-pointer select-none rounded-[14px] glass-card transition-all duration-200 ease-out ${
+      className={`group relative w-full cursor-pointer select-none rounded-[14px] glass-card ${
         isBoardMenuOpen
           ? 'z-40'
           : 'hover:-translate-y-0.5 active:translate-y-0 active:scale-[0.99]'
-      } ${showCardInfo ? 'p-2 flex flex-col' : ''}`}
+      } ${showCardInfo ? 'p-1.5 flex flex-col' : ''}`}
     >
-      {/* Thumbnail artwork stage (16:9 ratio) */}
+      {/* Thumbnail artwork stage (16:9 ratio; 14px outer - 6px pad = 8px inner) */}
       <div
         className={`relative aspect-video w-full overflow-hidden bg-black/50 ${
-          showCardInfo ? 'rounded-[9px]' : 'rounded-[13px]'
+          showCardInfo ? 'rounded-[8px]' : 'rounded-[13px]'
         }`}
       >
+        {!imgFailed && !imgLoaded && imgSrc && (
+          <div aria-hidden="true" className="absolute inset-0 skeleton pointer-events-none" />
+        )}
+
         {!imgFailed && imgSrc ? (
           /* eslint-disable-next-line @next/next/no-img-element */
           <img
+            ref={imgRef}
             src={imgSrc}
             alt={displayTitle || item.title}
             referrerPolicy="no-referrer"
+            onLoad={(e) => {
+              const el = e.currentTarget;
+              if (el.naturalWidth <= 1 && el.naturalHeight <= 1) {
+                markImageFailed(imgSrc);
+                if (fullSafeUrl && imgSrc !== fullSafeUrl) {
+                  setImgSrc(fullSafeUrl);
+                  setImgLoaded(isImageLoaded(fullSafeUrl));
+                } else {
+                  setImgFailed(true);
+                }
+                return;
+              }
+              markImageLoaded(imgSrc);
+              setImgLoaded(true);
+            }}
             onError={() => {
+              markImageFailed(imgSrc);
               if (fullSafeUrl && imgSrc !== fullSafeUrl) {
                 setImgSrc(fullSafeUrl);
+                setImgLoaded(isImageLoaded(fullSafeUrl));
               } else {
                 setImgFailed(true);
               }
             }}
-            className="block h-full w-full object-cover object-center transition-transform duration-300 ease-out group-hover:scale-[1.02]"
+            className={`block h-full w-full object-cover object-center transition-[transform,opacity] duration-200 ease-out group-hover:scale-[1.02] ${
+              imgLoaded ? 'opacity-100' : 'opacity-0'
+            }`}
             style={{ width: '100%', height: '100%', objectFit: 'cover' }}
             width={item.width ?? 1280}
             height={item.height ?? 720}
@@ -241,7 +323,7 @@ export const ThumbnailCard = React.memo<ThumbnailCardProps>(({
             }}
             title="Delete thumbnail"
             aria-label="Delete thumbnail"
-            className="absolute right-2 top-2 z-10 grid h-7 w-7 place-items-center rounded-md border border-white/10 bg-black/70 backdrop-blur-md text-white/70 opacity-0 transition-all duration-150 hover:bg-red-500 hover:text-white hover:border-transparent group-hover:opacity-100 focus-visible:opacity-100 active:scale-95 shadow-sm"
+            className="absolute right-2 top-2 z-10 grid h-7 w-7 place-items-center rounded-md border border-white/10 bg-black/75 text-white/75 opacity-0 transition-opacity duration-150 hover:bg-red-500 hover:text-white hover:border-transparent group-hover:opacity-100 focus-visible:opacity-100 active:scale-95 shadow-sm"
           >
             <Trash2 className="h-3.5 w-3.5" />
           </button>
@@ -249,8 +331,8 @@ export const ThumbnailCard = React.memo<ThumbnailCardProps>(({
 
         {/* Category badge overlay on thumbnail when in Image 1 mode (thumbnails only) */}
         {!showCardInfo && item.niche && item.niche !== 'All' && (
-          <div className="absolute left-2 bottom-2 z-10 opacity-0 group-hover:opacity-100 transition-opacity duration-150">
-            <span className="px-2 py-0.5 rounded-md bg-black/75 backdrop-blur-md border border-white/10 text-[10px] font-medium text-white/90">
+          <div className="absolute left-2 bottom-2 z-10 opacity-0 group-hover:opacity-100 transition-opacity duration-150 pointer-events-none">
+            <span className="px-2 py-0.5 rounded-md bg-black/80 border border-white/15 text-[10px] font-medium text-white/90">
               {item.niche}
             </span>
           </div>
@@ -259,7 +341,7 @@ export const ThumbnailCard = React.memo<ThumbnailCardProps>(({
 
       {/* Hover Save to Board Selector (rendered outside overflow-hidden stage so popover is never clipped) */}
       <div
-        className={`absolute z-30 ${showCardInfo ? 'left-4 top-4' : 'left-2 top-2'}`}
+        className={`absolute z-30 ${showCardInfo ? 'left-3.5 top-3.5' : 'left-2 top-2'}`}
         ref={boardMenuRef}
       >
         <button
@@ -271,10 +353,10 @@ export const ThumbnailCard = React.memo<ThumbnailCardProps>(({
           }}
           title={isSavedInAnyBoard ? 'Saved in Board' : 'Save to Board'}
           aria-label="Save to Board"
-          className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md border text-[11px] font-medium transition-all duration-200 backdrop-blur-xl shadow-md cursor-pointer ${
+          className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md border text-[11px] font-medium transition-opacity duration-150 shadow-md cursor-pointer ${
             justSaved || isBoardMenuOpen
-              ? 'border-white/30 bg-black/75 text-white opacity-100'
-              : 'border-white/18 bg-black/60 text-white/90 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:bg-black/80 hover:border-white/35 hover:text-white active:scale-95'
+              ? 'border-white/30 bg-black/85 text-white opacity-100'
+              : 'border-white/20 bg-black/75 text-white/90 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:bg-black/90 hover:border-white/35 hover:text-white active:scale-95'
           }`}
         >
           <Bookmark className={`h-3 w-3 ${isSavedInAnyBoard ? 'fill-white text-white' : ''}`} />
@@ -300,21 +382,23 @@ export const ThumbnailCard = React.memo<ThumbnailCardProps>(({
               </button>
             </div>
 
-            {!user ? (
+            {!isSignedIn ? (
               <div className="px-2 py-2.5 text-center space-y-2">
                 <p className="text-[11px] text-white/55">
                   Sign in with Google to save thumbnails to your boards.
                 </p>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setIsBoardMenuOpen(false);
-                    signIn();
-                  }}
-                  className="w-full py-1.5 px-2.5 rounded-lg bg-white text-black text-xs font-semibold hover:bg-white/90 transition-colors cursor-pointer"
-                >
-                  Sign in with Google
-                </button>
+                {onSignIn && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsBoardMenuOpen(false);
+                      onSignIn();
+                    }}
+                    className="w-full py-1.5 px-2.5 rounded-[6px] bg-white text-black text-xs font-semibold hover:bg-white/90 transition-colors cursor-pointer"
+                  >
+                    Sign in with Google
+                  </button>
+                )}
               </div>
             ) : (
               <>
@@ -332,7 +416,7 @@ export const ThumbnailCard = React.memo<ThumbnailCardProps>(({
                           key={board.id}
                           type="button"
                           onClick={() => handleToggleBoard(board.id)}
-                          className={`w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg text-xs font-medium transition-colors text-left cursor-pointer ${
+                          className={`w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-[6px] text-xs font-medium transition-colors text-left cursor-pointer ${
                             isIncluded
                               ? 'bg-white/10 text-white'
                               : 'text-white/70 hover:text-white hover:bg-white/[0.06]'
@@ -396,9 +480,9 @@ export const ThumbnailCard = React.memo<ThumbnailCardProps>(({
         )}
       </div>
 
-      {/* Details / Metadata Footer (Image 2 style) */}
+      {/* Details / Metadata Footer (Image 2 style, fixed height for crisp virtualized row rhythm) */}
       {showCardInfo && (
-        <div className="flex flex-col pt-2.5 pb-1 px-1" suppressHydrationWarning>
+        <div className="flex flex-col justify-between pt-2.5 pb-1 px-1 h-[68px]" suppressHydrationWarning>
           <h4
             title={displayTitle || item.title}
             suppressHydrationWarning

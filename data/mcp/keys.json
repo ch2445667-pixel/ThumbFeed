@@ -1,0 +1,30 @@
+[
+  {
+    "id": "key_b3a999850ec1483c",
+    "name": "Claude",
+    "keyPrefix": "tf_mcp_Ioqm0",
+    "keyLast4": "pBhY",
+    "keyHash": "f5b46c3144c53b39a20cba2c69f769cead606f85fd242473fff9eb4536b9cc7f",
+    "ownerUid": "Cz7vAhAL39chow0n8DJR4vSJfPi1",
+    "ownerEmail": "canonwater2025@gmail.com",
+    "ownerIsAdmin": true,
+    "preset": "editor",
+    "permissions": [
+      "thumbnails:read",
+      "thumbnails:view_original",
+      "thumbnails:upload",
+      "thumbnails:edit",
+      "tags_categories:manage",
+      "collections:manage",
+      "bulk:execute",
+      "thumbnails:trash",
+      "thumbnails:restore",
+      "app:stats"
+    ],
+    "createdAt": "2026-11-30T11:22:30.209Z",
+    "expiresAt": null,
+    "lastUsedAt": "2026-11-30T21:35:44.313Z",
+    "revokedAt": null,
+    "usageCount": 27
+  }
+]

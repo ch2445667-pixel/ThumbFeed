@@ -1,0 +1,203 @@
+[
+  {
+    "id": "log_832b7bc80e1a48",
+    "timestamp": "2026-12-09T22:29:04.662Z",
+    "keyId": "public_readonly",
+    "keyName": "Public Read-Only Client",
+    "ownerUid": "public",
+    "action": "tool_call",
+    "toolName": "search_thumbnails",
+    "status": "success",
+    "durationMs": 0,
+    "summary": "Denied collection search for unauthenticated client"
+  },
+  {
+    "id": "log_6e93f5ac0f074b",
+    "timestamp": "2026-12-09T22:29:04.648Z",
+    "keyId": "test-key-1",
+    "keyName": "Test Agent",
+    "ownerUid": "user-1",
+    "action": "tool_call",
+    "toolName": "show_thumbnail",
+    "status": "denied",
+    "durationMs": 0,
+    "error": "Permission denied. This API key lacks required permission(s): thumbnails:view_original"
+  },
+  {
+    "id": "log_dfffb176889343",
+    "timestamp": "2026-12-02T09:45:15.813Z",
+    "keyId": "test-key-1",
+    "keyName": "Test Agent",
+    "ownerUid": "user-1",
+    "action": "tool_call",
+    "toolName": "show_thumbnail",
+    "status": "denied",
+    "durationMs": 0,
+    "error": "Permission denied. This API key lacks required permission(s): thumbnails:view_original"
+  },
+  {
+    "id": "log_d786ba4a7d5c49",
+    "timestamp": "2026-12-02T08:16:12.201Z",
+    "keyId": "test-key-1",
+    "keyName": "Test Agent",
+    "ownerUid": "user-1",
+    "action": "tool_call",
+    "toolName": "show_thumbnail",
+    "status": "denied",
+    "durationMs": 0,
+    "error": "Permission denied. This API key lacks required permission(s): thumbnails:view_original"
+  },
+  {
+    "id": "log_8ace4850893548",
+    "timestamp": "2026-12-02T08:14:52.337Z",
+    "keyId": "test-key-1",
+    "keyName": "Test Agent",
+    "ownerUid": "user-1",
+    "action": "tool_call",
+    "toolName": "show_thumbnail",
+    "status": "denied",
+    "durationMs": 0,
+    "error": "Permission denied. This API key lacks required permission(s): thumbnails:view_original"
+  },
+  {
+    "id": "log_9c08e21be19e4a",
+    "timestamp": "2026-12-01T23:32:10.141Z",
+    "keyId": "test-key-1",
+    "keyName": "Test Agent",
+    "ownerUid": "user-1",
+    "action": "tool_call",
+    "toolName": "show_thumbnail",
+    "status": "denied",
+    "durationMs": 0,
+    "error": "Permission denied. This API key lacks required permission(s): thumbnails:view_original"
+  },
+  {
+    "id": "log_6cd6e0a687824d",
+    "timestamp": "2026-12-01T23:24:19.066Z",
+    "keyId": "test-key-1",
+    "keyName": "Test Agent",
+    "ownerUid": "user-1",
+    "action": "tool_call",
+    "toolName": "show_thumbnail",
+    "status": "denied",
+    "durationMs": 0,
+    "error": "Permission denied. This API key lacks required permission(s): thumbnails:view_original"
+  },
+  {
+    "id": "log_e1f01fac885d46",
+    "timestamp": "2026-12-01T23:15:05.668Z",
+    "keyId": "test-key-1",
+    "keyName": "Test Agent",
+    "ownerUid": "user-1",
+    "action": "tool_call",
+    "toolName": "show_thumbnail",
+    "status": "denied",
+    "durationMs": 0,
+    "error": "Permission denied. This API key lacks required permission(s): thumbnails:view_original"
+  },
+  {
+    "id": "log_e2058018b5cd43",
+    "timestamp": "2026-12-01T23:04:01.033Z",
+    "keyId": "test-key-1",
+    "keyName": "Test Agent",
+    "ownerUid": "user-1",
+    "action": "tool_call",
+    "toolName": "show_thumbnail",
+    "status": "denied",
+    "durationMs": 0,
+    "error": "Permission denied. This API key lacks required permission(s): thumbnails:view_original"
+  },
+  {
+    "id": "log_f228a21dedf44a",
+    "timestamp": "2026-12-01T08:48:11.794Z",
+    "keyId": "test-key-1",
+    "keyName": "Test Agent",
+    "ownerUid": "user-1",
+    "action": "tool_call",
+    "toolName": "show_thumbnail",
+    "status": "denied",
+    "durationMs": 0,
+    "error": "Permission denied. This API key lacks required permission(s): thumbnails:view_original"
+  },
+  {
+    "id": "log_5a7afb9325f345",
+    "timestamp": "2026-12-01T08:12:33.806Z",
+    "keyId": "test-key-1",
+    "keyName": "Test Agent",
+    "ownerUid": "user-1",
+    "action": "tool_call",
+    "toolName": "show_thumbnail",
+    "status": "denied",
+    "durationMs": 0,
+    "error": "Permission denied. This API key lacks required permission(s): thumbnails:view_original"
+  },
+  {
+    "id": "log_2ea3459f219b47",
+    "timestamp": "2026-12-01T08:02:51.519Z",
+    "keyId": "diag-test",
+    "keyName": "Diag Key",
+    "ownerUid": "diag-uid",
+    "action": "tool_call",
+    "toolName": "show_thumbnail_gallery",
+    "status": "success",
+    "durationMs": 2,
+    "affectedIds": [
+      "thumb-yt-onxqELLUp3M"
+    ],
+    "summary": "Displayed 1 thumbnail(s) in interactive gallery"
+  },
+  {
+    "id": "log_0406f8a77d0d4a",
+    "timestamp": "2026-12-01T08:02:51.516Z",
+    "keyId": "diag-test",
+    "keyName": "Diag Key",
+    "ownerUid": "diag-uid",
+    "action": "tool_call",
+    "toolName": "get_thumbnail_images",
+    "status": "success",
+    "durationMs": 0,
+    "affectedIds": [
+      "thumb-yt-onxqELLUp3M"
+    ]
+  },
+  {
+    "id": "log_aa6f76fa1aef45",
+    "timestamp": "2026-12-01T08:02:51.512Z",
+    "keyId": "diag-test",
+    "keyName": "Diag Key",
+    "ownerUid": "diag-uid",
+    "action": "tool_call",
+    "toolName": "get_thumbnail_image",
+    "status": "success",
+    "durationMs": 68,
+    "affectedIds": [
+      "thumb-yt-onxqELLUp3M"
+    ]
+  },
+  {
+    "id": "log_8ee304a721d14e",
+    "timestamp": "2026-12-01T08:02:38.153Z",
+    "keyId": "diag-test",
+    "keyName": "Diag Key",
+    "ownerUid": "diag-uid",
+    "action": "tool_call",
+    "toolName": "get_thumbnail_image",
+    "status": "success",
+    "durationMs": 83,
+    "affectedIds": [
+      "thumb-yt-onxqELLUp3M"
+    ]
+  },
+  {
+    "id": "log_7bdd0f0ceac448",
+    "timestamp": "2026-11-30T21:29:58.534Z",
+    "keyId": "test-key-1",
+    "keyName": "Test Agent",
+    "ownerUid": "user-1",
+    "action": "tool_call",
+    "toolName": "show_thumbnail",
+    "status": "denied",
+    "durationMs": 1,
+    "error": "Permission denied. This API key lacks required permission(s): thumbnails:view_original"
+  }
+]

@@ -26,7 +26,7 @@ export default function PrivacyPage() {
           Back to gallery
         </Link>
         <h1 className="mt-3 text-2xl font-semibold tracking-tight text-white">Privacy Policy</h1>
-        <p className="mt-2 text-xs text-white/55">Last updated September 30, 2026</p>
+        <p className="mt-2 text-xs text-white/55">Last updated December 1, 2026</p>
 
         <Section title="Who can use ThumbFeed">
           <p>
@@ -48,13 +48,34 @@ export default function PrivacyPage() {
           </p>
         </Section>
 
+        <Section title="Pinterest Integration (Read-Only OAuth)">
+          <p>
+            If you choose to connect your Pinterest account via OAuth 2.0,
+            ThumbFeed requests read-only permissions (<code>boards:read</code>,{" "}
+            <code>pins:read</code>, and <code>user_accounts:read</code>) solely to
+            display your selected Pinterest boards inside your private Pinterest
+            workspace. OAuth tokens are encrypted at rest on the server and strictly
+            scoped to your ThumbFeed user ID.
+          </p>
+          <p>
+            ThumbFeed does not download or mirror your Pinterest images into
+            Cloudflare R2, does not store permanent databases of Pinterest Pin
+            payloads, does not modify anything on Pinterest, and never exposes
+            Pinterest account data or Pins to AI agents or the MCP server. You can
+            disconnect Pinterest at any time in Settings &rarr; Pinterest to
+            immediately delete your stored Pinterest tokens and clear synced
+            board state.
+          </p>
+        </Section>
+
         <Section title="How we use it">
           <p>
             Your data is used strictly to operate ThumbFeed: authenticating your
             session, syncing your profile and saved boards, enforcing administrator
-            access controls for uploads, and serving curated thumbnail assets. We
-            do not sell personal data, show third-party ads, or share user lists
-            with advertisers.
+            access controls for uploads, serving curated thumbnail assets, and
+            retrieving your authorized Pinterest boards on demand. We do not sell
+            personal data, show third-party ads, or share user lists with
+            advertisers.
           </p>
         </Section>
 
@@ -71,10 +92,11 @@ export default function PrivacyPage() {
           <p>
             Signing out clears locally cached profile and board state from your
             browser immediately. Your synced profile and boards remain only while
-            your account is active. You can permanently delete your account,
-            profile metadata, and synced boards directly at any time from the Edit
-            Profile menu in the sidebar (&ldquo;Delete Account &amp; Data&rdquo;).
-            For privacy questions or manual deletion assistance, contact{" "}
+            your account is active. You can disconnect Pinterest at any time from
+            Settings &rarr; Pinterest, or permanently delete your account, profile
+            metadata, and synced boards directly at any time from the Edit Profile
+            menu in the sidebar (&ldquo;Delete Account &amp; Data&rdquo;). For
+            privacy questions or manual deletion assistance, contact{" "}
             <a
               href="mailto:canonwater2025@gmail.com"
               className="underline hover:text-white"

@@ -65,6 +65,7 @@ export default function AdminPage() {
   const [tagsInput, setTagsInput] = useState('High CTR, YouTube Hook, Contrast');
   const [colorsInput, setColorsInput] = useState('#EF4444, #0F172A, #FBBF24, #FFFFFF');
   const [ocrText, setOcrText] = useState('');
+  const [searchKeywords, setSearchKeywords] = useState('');
   const [breakdownNotes, setBreakdownNotes] = useState('');
   const [viewsEstimate, setViewsEstimate] = useState('1.5M');
   const [publishedTime, setPublishedTime] = useState('');
@@ -252,6 +253,7 @@ export default function AdminPage() {
             niche,
             styles: selectedStyles,
             tags: parsedTags.length > 0 ? parsedTags : ['YouTube', 'CTR'],
+            searchKeywords: searchKeywords.trim() || undefined,
             viewsEstimate: viewsEstimate || undefined,
             publishedTime: publishedTime || undefined,
           }]
@@ -304,6 +306,7 @@ export default function AdminPage() {
       tags: parsedTags.length > 0 ? parsedTags : ['YouTube', 'CTR'],
       colors: extractedColors.length > 0 ? extractedColors : ['#401D1A', '#E4E0D3', '#FFFFFF'],
       ocrText,
+      searchKeywords: searchKeywords.trim() || undefined,
       emotion,
       breakdownNotes,
       viewsEstimate: finalViewsEstimate || undefined,
@@ -324,6 +327,7 @@ export default function AdminPage() {
     setPreviewImage('');
     setTitle('');
     setCreator('');
+    setSearchKeywords('');
     setBreakdownNotes('');
     setOcrText('');
     setViewsEstimate('1.5M');
@@ -669,6 +673,20 @@ export default function AdminPage() {
                     placeholder="Gaming, Lava, Day 100, Extreme Contrast"
                     value={tagsInput}
                     onChange={(e) => setTagsInput(e.target.value)}
+                    className="w-full px-3.5 py-2 bg-[#E4E0D3]/30 dark:bg-[#401D1A] border border-[#401D1A]/20 dark:border-[#E4E0D3]/30 rounded-xl text-xs text-[#401D1A] dark:text-[#FFFFFF] focus:outline-none focus:border-[#401D1A] dark:focus:border-[#E4E0D3]"
+                  />
+                </div>
+
+                <div className="sm:col-span-2">
+                  <label className="text-xs text-[#401D1A]/70 dark:text-[#E4E0D3]/70 block mb-1 font-medium">
+                    Hidden Search Keywords (Private, Search-Only)
+                  </label>
+                  <textarea
+                    rows={2}
+                    placeholder="Describe visual details in plain text (never shown publicly, only used to match search)..."
+                    value={searchKeywords}
+                    onChange={(e) => setSearchKeywords(e.target.value)}
+                    maxLength={2000}
                     className="w-full px-3.5 py-2 bg-[#E4E0D3]/30 dark:bg-[#401D1A] border border-[#401D1A]/20 dark:border-[#E4E0D3]/30 rounded-xl text-xs text-[#401D1A] dark:text-[#FFFFFF] focus:outline-none focus:border-[#401D1A] dark:focus:border-[#E4E0D3]"
                   />
                 </div>

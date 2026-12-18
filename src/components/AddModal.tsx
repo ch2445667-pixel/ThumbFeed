@@ -18,7 +18,7 @@ import {
 } from './icons/AppIcons';
 import { ThumbnailItem, NicheCategory, CollectionBoard } from '../lib/types';
 import { convertToJpg, getYoutubeJpgUrl } from '../lib/imageOptimizer';
-import { Cloud, ArrowLeft, Bookmark, Folder, ImageOff, AlertTriangle } from 'lucide-react';
+import { Cloud, ArrowLeft, Bookmark, Folder, ImageOff, AlertTriangle, ChevronDown, Search } from 'lucide-react';
 import { CloudflareStorageModal } from './CloudflareStorageModal';
 import {
   getAllCategories,
@@ -81,6 +81,7 @@ interface QueuedImageItem {
   niche: NicheCategory;
   tags: string[];
   boardIds: string[];
+  searchKeywords?: string;
   isOptimizing?: boolean;
 }
 
@@ -96,9 +97,19 @@ export interface BatchExtractedItem {
   niche: NicheCategory;
   tags: string[];
   boardIds: string[];
+  searchKeywords?: string;
   views?: string;
   publishedTime?: string;
   selected?: boolean;
+}
+
+function isSupportedImageFile(file: File): boolean {
+  const mime = (file.type || '').toLowerCase();
+  if (mime.startsWith('image/') && !mime.includes('svg')) return true;
+  if (!mime || mime === 'application/octet-stream') {
+    return /\.(png|jpe?g|webp|gif|avif|bmp|jfif)$/i.test(file.name || '');
+  }
+  return false;
 }
 
 function collectBatchImageCandidates(item: Pick<BatchExtractedItem, 'imageUrl' | 'fallbackImageUrls' | 'previewFallbackUrl'>): string[] {
@@ -401,7 +412,7 @@ interface UnifiedCategoryBarProps {
 }
 
 const UnifiedCategoryBar: React.FC<UnifiedCategoryBarProps> = ({
-  label = 'Select categories for all items',
+  label = 'Apply categories to all',
   itemCount,
   categories,
   selectedCategories,
@@ -412,6 +423,7 @@ const UnifiedCategoryBar: React.FC<UnifiedCategoryBarProps> = ({
   onSelectBoard,
   hideBoardSelector = false,
 }) => {
+  const [isOpen, setIsOpen] = useState(true);
   const [isAdding, setIsAdding] = useState(false);
   const [newCatInput, setNewCatInput] = useState('');
 
@@ -429,133 +441,114 @@ const UnifiedCategoryBar: React.FC<UnifiedCategoryBarProps> = ({
   };
 
   return (
-    <div className="p-4 bg-[#151821] border border-white/[0.08] rounded-[14px] space-y-2.5 text-white">
-      <div className="flex items-center justify-between text-xs flex-wrap gap-2">
-        <div className="flex items-center gap-1.5 flex-wrap">
-          <span className="font-semibold text-white/90 text-[11px]">
-            {label} ({itemCount} {itemCount === 1 ? 'item' : 'items'}):
+    <div className="bg-[#151821] border border-white/[0.08] rounded-[14px] text-white overflow-hidden">
+      <div
+        role="button"
+        tabIndex={0}
+        aria-expanded={isOpen}
+        onClick={() => setIsOpen((prev) => !prev)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            setIsOpen((prev) => !prev);
+          }
+        }}
+        className="w-full px-4 py-3 flex items-center justify-between gap-2 text-xs cursor-pointer hover:bg-white/[0.03] transition-colors select-none"
+      >
+        <div className="flex items-center gap-1.5 min-w-0">
+          <IconTag className="w-3.5 h-3.5 text-white/60 shrink-0" />
+          <span className="font-semibold text-white/90 text-[11px] truncate">
+            {label} ({itemCount})
           </span>
-          {selectedCategories.map(cat => (
-            <span
-              key={cat}
-              className="px-2 py-0.5 rounded-[8px] text-[11px] font-semibold text-black bg-white shadow-xs inline-flex items-center gap-1"
-            >
-              <span>{cat}</span>
-              <button
-                type="button"
-                onClick={() => onToggleCategory(cat)}
-                className="hover:opacity-70 text-black cursor-pointer leading-none text-xs"
-                title={`Remove ${cat} from all`}
-              >
-                ×
-              </button>
-            </span>
-          ))}
-          {selectedCategories.length === 0 && (
-            <span className="text-[11px] text-white/40 italic">None selected (click a category below to apply)</span>
-          )}
         </div>
 
-        {!isAdding && (
-          <button
-            type="button"
-            onClick={() => setIsAdding(true)}
-            className="text-[11px] font-semibold text-white/70 hover:text-white flex items-center gap-1 cursor-pointer transition-colors"
-          >
-            <IconPlus className="w-3 h-3" />
-            <span>New Category</span>
-          </button>
-        )}
-      </div>
-
-      {/* Inline Add New Category Box */}
-      {isAdding && (
-        <form onSubmit={handleAdd} className="flex items-center gap-2 p-2 bg-[#0e0e10] border border-white/10 rounded-[10px]">
-          <input
-            type="text"
-            value={newCatInput}
-            onChange={(e) => setNewCatInput(e.target.value)}
-            placeholder="Category name (e.g. Finance, Anime)..."
-            className="flex-1 bg-transparent text-xs text-white placeholder-white/30 focus:outline-none"
-            autoFocus
+        <div className="flex items-center gap-2 shrink-0">
+          <span className="text-[11px] text-white/50 truncate max-w-[120px]">
+            {selectedCategories.length > 0 ? `${selectedCategories.length} selected` : 'None'}
+          </span>
+          <ChevronDown
+            className={`w-4 h-4 text-white/55 transition-transform duration-200 ${
+              isOpen ? 'rotate-180' : ''
+            }`}
           />
-          <button
-            type="submit"
-            disabled={!newCatInput.trim()}
-            className="px-2.5 py-1 rounded-[8px] bg-white hover:bg-white/90 disabled:opacity-40 text-black font-semibold text-[11px] flex items-center gap-1 cursor-pointer transition-colors"
-          >
-            <IconCheck className="w-3 h-3" />
-            <span>Add</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => { setIsAdding(false); setNewCatInput(''); }}
-            className="p-1 text-white/40 hover:text-white cursor-pointer"
-          >
-            <IconClose className="w-3.5 h-3.5" />
-          </button>
-        </form>
-      )}
-
-      {/* Categories from Filters - Click to toggle for all items */}
-      <div className="flex flex-wrap items-center gap-1.5">
-        {categories.map((cat) => {
-          const isSelected = selectedCategories.some(c => c.toLowerCase() === cat.toLowerCase());
-          return (
-            <button
-              key={cat}
-              type="button"
-              onClick={() => onToggleCategory(cat)}
-              className={`px-2.5 py-1 rounded-[8px] text-xs font-semibold transition-all cursor-pointer flex items-center gap-1 ${
-                isSelected
-                  ? 'bg-white text-black font-bold shadow-xs'
-                  : 'bg-white/[0.06] hover:bg-white/[0.12] text-white/80 border border-white/10'
-              }`}
-            >
-              <span>{isSelected ? '✓ ' : '+ '}</span>
-              <span>{cat}</span>
-            </button>
-          );
-        })}
+        </div>
       </div>
 
-      {/* Target Board selector in Add Options alongside categories */}
-      {!hideBoardSelector && collections && collections.length > 0 && (
-        <div className="pt-2 border-t border-white/[0.08] space-y-1.5">
-          <div className="flex items-center justify-between text-xs">
-            <span className="font-semibold text-white/90 text-[11px] flex items-center gap-1.5">
-              <svg className="w-3.5 h-3.5 text-white/60 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                <path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z"/>
-              </svg>
-              <span>Save to Board:</span>
-            </span>
-            <span className="text-[11px] text-white/40">
-              {selectedBoardId
-                ? collections.find(b => b.id === selectedBoardId)?.name || 'Board Selected'
-                : 'Feed Only (No Board)'}
-            </span>
+      {isOpen && (
+        <div className="px-4 pb-4 pt-1 border-t border-white/[0.06] space-y-2.5">
+          <div className="flex items-center justify-between text-xs flex-wrap gap-2">
+            <div className="flex items-center gap-1.5 flex-wrap">
+              {selectedCategories.map(cat => (
+                <span
+                  key={cat}
+                  className="px-2 py-0.5 rounded-[8px] text-[11px] font-semibold text-black bg-white shadow-xs inline-flex items-center gap-1"
+                >
+                  <span>{cat}</span>
+                  <button
+                    type="button"
+                    onClick={() => onToggleCategory(cat)}
+                    className="hover:opacity-70 text-black cursor-pointer leading-none text-xs"
+                    title={`Remove ${cat} from all`}
+                  >
+                    ×
+                  </button>
+                </span>
+              ))}
+              {selectedCategories.length === 0 && (
+                <span className="text-[11px] text-white/40 italic">Click a category below to apply</span>
+              )}
+            </div>
+
+            {!isAdding && (
+              <button
+                type="button"
+                onClick={() => setIsAdding(true)}
+                className="text-[11px] font-semibold text-white/70 hover:text-white flex items-center gap-1 cursor-pointer transition-colors"
+              >
+                <IconPlus className="w-3 h-3" />
+                <span>New Category</span>
+              </button>
+            )}
           </div>
 
+          {/* Inline Add New Category Box */}
+          {isAdding && (
+            <form onSubmit={handleAdd} className="flex items-center gap-2 p-2 bg-[#0e0e10] border border-white/10 rounded-[10px]">
+              <input
+                type="text"
+                value={newCatInput}
+                onChange={(e) => setNewCatInput(e.target.value)}
+                placeholder="Category name (e.g. Finance, Anime)..."
+                className="flex-1 bg-transparent text-xs text-white placeholder-white/30 focus:outline-none"
+                autoFocus
+              />
+              <button
+                type="submit"
+                disabled={!newCatInput.trim()}
+                className="px-2.5 py-1 rounded-[8px] bg-white hover:bg-white/90 disabled:opacity-40 text-black font-semibold text-[11px] flex items-center gap-1 cursor-pointer transition-colors"
+              >
+                <IconCheck className="w-3 h-3" />
+                <span>Add</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => { setIsAdding(false); setNewCatInput(''); }}
+                className="p-1 text-white/40 hover:text-white cursor-pointer"
+              >
+                <IconClose className="w-3.5 h-3.5" />
+              </button>
+            </form>
+          )}
+
+          {/* Categories from Filters - Click to toggle for all items */}
           <div className="flex flex-wrap items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => onSelectBoard && onSelectBoard('')}
-              className={`px-2.5 py-1 rounded-[8px] text-xs font-semibold transition-all cursor-pointer flex items-center gap-1 ${
-                !selectedBoardId
-                  ? 'bg-white text-black font-bold shadow-xs'
-                  : 'bg-white/[0.06] hover:bg-white/[0.12] text-white/80 border border-white/10'
-              }`}
-            >
-              <span>{!selectedBoardId ? '✓ ' : ''}</span>
-              <span>Feed only</span>
-            </button>
-            {collections.map((board) => {
-              const isSelected = selectedBoardId === board.id;
+            {categories.map((cat) => {
+              const isSelected = selectedCategories.some(c => c.toLowerCase() === cat.toLowerCase());
               return (
                 <button
-                  key={board.id}
+                  key={cat}
                   type="button"
-                  onClick={() => onSelectBoard && onSelectBoard(board.id)}
+                  onClick={() => onToggleCategory(cat)}
                   className={`px-2.5 py-1 rounded-[8px] text-xs font-semibold transition-all cursor-pointer flex items-center gap-1 ${
                     isSelected
                       ? 'bg-white text-black font-bold shadow-xs'
@@ -563,11 +556,63 @@ const UnifiedCategoryBar: React.FC<UnifiedCategoryBarProps> = ({
                   }`}
                 >
                   <span>{isSelected ? '✓ ' : '+ '}</span>
-                  <span>{board.name}</span>
+                  <span>{cat}</span>
                 </button>
               );
             })}
           </div>
+
+          {/* Target Board selector in Add Options alongside categories */}
+          {!hideBoardSelector && collections && collections.length > 0 && (
+            <div className="pt-2 border-t border-white/[0.08] space-y-1.5">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-semibold text-white/90 text-[11px] flex items-center gap-1.5">
+                  <svg className="w-3.5 h-3.5 text-white/60 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z"/>
+                  </svg>
+                  <span>Save to Board:</span>
+                </span>
+                <span className="text-[11px] text-white/40">
+                  {selectedBoardId
+                    ? collections.find(b => b.id === selectedBoardId)?.name || 'Board Selected'
+                    : 'Feed Only (No Board)'}
+                </span>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => onSelectBoard && onSelectBoard('')}
+                  className={`px-2.5 py-1 rounded-[8px] text-xs font-semibold transition-all cursor-pointer flex items-center gap-1 ${
+                    !selectedBoardId
+                      ? 'bg-white text-black font-bold shadow-xs'
+                      : 'bg-white/[0.06] hover:bg-white/[0.12] text-white/80 border border-white/10'
+                  }`}
+                >
+                  <span>{!selectedBoardId ? '✓ ' : ''}</span>
+                  <span>Feed only</span>
+                </button>
+                {collections.map((board) => {
+                  const isSelected = selectedBoardId === board.id;
+                  return (
+                    <button
+                      key={board.id}
+                      type="button"
+                      onClick={() => onSelectBoard && onSelectBoard(board.id)}
+                      className={`px-2.5 py-1 rounded-[8px] text-xs font-semibold transition-all cursor-pointer flex items-center gap-1 ${
+                        isSelected
+                          ? 'bg-white text-black font-bold shadow-xs'
+                          : 'bg-white/[0.06] hover:bg-white/[0.12] text-white/80 border border-white/10'
+                      }`}
+                    >
+                      <span>{isSelected ? '✓ ' : '+ '}</span>
+                      <span>{board.name}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
         </div>
       )}
     </div>
@@ -593,18 +638,33 @@ const ItemCategoryMultiSelect: React.FC<ItemCategoryMultiSelectProps> = ({
   const [newCatInput, setNewCatInput] = useState('');
   const containerRef = useRef<HTMLDivElement>(null);
 
+  const closeDropdown = useCallback(() => {
+    setIsOpen(false);
+    setSearch('');
+    setIsAddingNew(false);
+  }, []);
+
   useEffect(() => {
     const handleOutside = (e: MouseEvent) => {
       if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
-        setIsOpen(false);
-        setIsAddingNew(false);
+        closeDropdown();
+      }
+    };
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        closeDropdown();
       }
     };
     if (isOpen) {
       document.addEventListener('mousedown', handleOutside);
-      return () => document.removeEventListener('mousedown', handleOutside);
+      window.addEventListener('keydown', handleEsc, true);
+      return () => {
+        document.removeEventListener('mousedown', handleOutside);
+        window.removeEventListener('keydown', handleEsc, true);
+      };
     }
-  }, [isOpen]);
+  }, [isOpen, closeDropdown]);
 
   const handleToggle = (cat: string) => {
     const exists = selectedCategories.some(c => c.toLowerCase() === cat.toLowerCase());
@@ -613,6 +673,7 @@ const ItemCategoryMultiSelect: React.FC<ItemCategoryMultiSelectProps> = ({
     } else {
       onChange([...selectedCategories, cat]);
     }
+    closeDropdown();
   };
 
   const handleRemove = (e: React.MouseEvent, cat: string) => {
@@ -630,7 +691,7 @@ const ItemCategoryMultiSelect: React.FC<ItemCategoryMultiSelectProps> = ({
       onChange([...selectedCategories, clean]);
     }
     setNewCatInput('');
-    setIsAddingNew(false);
+    closeDropdown();
   };
 
   const filtered = availableCategories.filter(c =>
@@ -660,28 +721,47 @@ const ItemCategoryMultiSelect: React.FC<ItemCategoryMultiSelectProps> = ({
         <span className="text-[11px] text-white/40 italic mr-1">No category</span>
       )}
 
-      {/* Button to open multi-select popover */}
+      {/* Button to open/collapse category dropdown */}
       <button
         type="button"
-        onClick={() => setIsOpen(!isOpen)}
-        className="px-2 py-0.5 rounded-[6px] text-[11px] font-semibold bg-white/[0.06] hover:bg-white/[0.12] text-white/85 border border-white/10 flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap"
+        aria-expanded={isOpen}
+        onClick={() => (isOpen ? closeDropdown() : setIsOpen(true))}
+        className={`px-2 py-0.5 rounded-[6px] text-[11px] font-semibold border flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap ${
+          isOpen
+            ? 'bg-white text-black border-white'
+            : 'bg-white/[0.06] hover:bg-white/[0.12] text-white/85 border-white/10'
+        }`}
       >
         <IconPlus className="w-3 h-3" />
         <span>Category</span>
+        <ChevronDown
+          className={`w-3 h-3 transition-transform duration-150 ${isOpen ? 'rotate-180' : ''}`}
+        />
       </button>
 
       {/* Popover Dropdown */}
       {isOpen && (
         <div className="absolute left-0 top-full mt-1.5 z-50 w-64 bg-[#151821] border border-white/15 rounded-[12px] shadow-2xl p-2.5 space-y-2 text-white">
-          <div className="flex items-center justify-between pb-1.5 border-b border-white/10 text-xs">
-            <span className="font-semibold text-white text-[11px]">Select Categories</span>
-            <button
-              type="button"
-              onClick={() => setIsAddingNew(!isAddingNew)}
-              className="text-[11px] font-semibold text-white/80 hover:text-white hover:underline cursor-pointer"
-            >
-              {isAddingNew ? 'Cancel' : '+ New Category'}
-            </button>
+          <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-white/10 text-xs">
+            <span className="font-semibold text-white text-[11px]">Select Category</span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setIsAddingNew(!isAddingNew)}
+                className="text-[11px] font-semibold text-white/80 hover:text-white hover:underline cursor-pointer"
+              >
+                {isAddingNew ? 'Cancel' : '+ New'}
+              </button>
+              <button
+                type="button"
+                onClick={closeDropdown}
+                title="Collapse dropdown"
+                aria-label="Collapse category dropdown"
+                className="p-0.5 rounded text-white/50 hover:text-white hover:bg-white/10 cursor-pointer"
+              >
+                <ChevronDown className="w-3.5 h-3.5 rotate-180" />
+              </button>
+            </div>
           </div>
 
           {isAddingNew && (
@@ -770,18 +850,33 @@ const ItemBoardMultiSelect: React.FC<ItemBoardMultiSelectProps> = ({
   const [newBoardInput, setNewBoardInput] = useState('');
   const containerRef = useRef<HTMLDivElement>(null);
 
+  const closeDropdown = useCallback(() => {
+    setIsOpen(false);
+    setSearch('');
+    setIsAddingNew(false);
+  }, []);
+
   useEffect(() => {
     const handleOutside = (e: MouseEvent) => {
       if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
-        setIsOpen(false);
-        setIsAddingNew(false);
+        closeDropdown();
+      }
+    };
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        closeDropdown();
       }
     };
     if (isOpen) {
       document.addEventListener('mousedown', handleOutside);
-      return () => document.removeEventListener('mousedown', handleOutside);
+      window.addEventListener('keydown', handleEsc, true);
+      return () => {
+        document.removeEventListener('mousedown', handleOutside);
+        window.removeEventListener('keydown', handleEsc, true);
+      };
     }
-  }, [isOpen]);
+  }, [isOpen, closeDropdown]);
 
   const handleToggle = (boardId: string) => {
     const exists = selectedBoardIds.includes(boardId);
@@ -790,6 +885,7 @@ const ItemBoardMultiSelect: React.FC<ItemBoardMultiSelectProps> = ({
     } else {
       onChange([...selectedBoardIds, boardId]);
     }
+    closeDropdown();
   };
 
   const handleRemove = (e: React.MouseEvent, boardId: string) => {
@@ -806,7 +902,7 @@ const ItemBoardMultiSelect: React.FC<ItemBoardMultiSelectProps> = ({
       onChange([...selectedBoardIds, created.id]);
     }
     setNewBoardInput('');
-    setIsAddingNew(false);
+    closeDropdown();
   };
 
   const selectedBoards = selectedBoardIds
@@ -841,30 +937,49 @@ const ItemBoardMultiSelect: React.FC<ItemBoardMultiSelectProps> = ({
         <span className="text-[11px] text-white/40 italic mr-1">No board</span>
       )}
 
-      {/* Button to open board multi-select popover */}
+      {/* Button to open/collapse board dropdown */}
       <button
         type="button"
-        onClick={() => setIsOpen(!isOpen)}
-        className="px-2 py-0.5 rounded-[6px] text-[11px] font-semibold bg-white/[0.06] hover:bg-white/[0.12] text-white/85 border border-white/10 flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap"
+        aria-expanded={isOpen}
+        onClick={() => (isOpen ? closeDropdown() : setIsOpen(true))}
+        className={`px-2 py-0.5 rounded-[6px] text-[11px] font-semibold border flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap ${
+          isOpen
+            ? 'bg-white text-black border-white'
+            : 'bg-white/[0.06] hover:bg-white/[0.12] text-white/85 border-white/10'
+        }`}
       >
         <IconPlus className="w-3 h-3" />
         <span>Board</span>
+        <ChevronDown
+          className={`w-3 h-3 transition-transform duration-150 ${isOpen ? 'rotate-180' : ''}`}
+        />
       </button>
 
       {/* Popover Dropdown */}
       {isOpen && (
         <div className="absolute left-0 top-full mt-1.5 z-50 w-64 bg-[#151821] border border-white/15 rounded-[12px] shadow-2xl p-2.5 space-y-2 text-white">
-          <div className="flex items-center justify-between pb-1.5 border-b border-white/10 text-xs">
-            <span className="font-semibold text-white text-[11px]">Select Boards</span>
-            {onCreateBoard && (
+          <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-white/10 text-xs">
+            <span className="font-semibold text-white text-[11px]">Select Board</span>
+            <div className="flex items-center gap-2">
+              {onCreateBoard && (
+                <button
+                  type="button"
+                  onClick={() => setIsAddingNew(!isAddingNew)}
+                  className="text-[11px] font-semibold text-white/80 hover:text-white hover:underline cursor-pointer"
+                >
+                  {isAddingNew ? 'Cancel' : '+ New'}
+                </button>
+              )}
               <button
                 type="button"
-                onClick={() => setIsAddingNew(!isAddingNew)}
-                className="text-[11px] font-semibold text-white/80 hover:text-white hover:underline cursor-pointer"
+                onClick={closeDropdown}
+                title="Collapse dropdown"
+                aria-label="Collapse board dropdown"
+                className="p-0.5 rounded text-white/50 hover:text-white hover:bg-white/10 cursor-pointer"
               >
-                {isAddingNew ? 'Cancel' : '+ New Board'}
+                <ChevronDown className="w-3.5 h-3.5 rotate-180" />
               </button>
-            )}
+            </div>
           </div>
 
           {isAddingNew && onCreateBoard && (
@@ -966,6 +1081,9 @@ export const AddModal: React.FC<AddModalProps> = ({
   const [uploadCategories, setUploadCategories] = useState<string[]>([]);
   const [youtubeCategories, setYoutubeCategories] = useState<string[]>([]);
   const [pinterestCategories, setPinterestCategories] = useState<string[]>([]);
+  const [bulkSearchKeywords, setBulkSearchKeywords] = useState('');
+  const [isBoardsPanelOpen, setIsBoardsPanelOpen] = useState(true);
+  const [isSearchKeywordsPanelOpen, setIsSearchKeywordsPanelOpen] = useState(true);
 
   // --- Upload / Paste Tab State ---
   const [queuedImages, setQueuedImages] = useState<QueuedImageItem[]>([]);
@@ -1076,6 +1194,7 @@ export const AddModal: React.FC<AddModalProps> = ({
       setUploadCategories([]);
       setYoutubeCategories([]);
       setPinterestCategories([]);
+      setBulkSearchKeywords('');
       setSelectedBoardIds([]);
       setIsAddingBoardInPanel(false);
       setNewBoardPanelName('');
@@ -1094,9 +1213,13 @@ export const AddModal: React.FC<AddModalProps> = ({
       const isPoster = mediaKind === 'poster';
       // Portraits keep a black matte; thumbnails keep the obsidian matte.
       const jpgDataUrl = await convertToJpg(file, 0.9, 1920, isPoster ? '#000000' : '#090a0d');
+      if (!jpgDataUrl || (!jpgDataUrl.startsWith('data:image/') && !jpgDataUrl.startsWith('http'))) {
+        return null;
+      }
       const rawName = (file instanceof File && file.name) ? file.name : (customName || `${unitWord} ${Date.now().toString().slice(-4)}`);
       const cleanTitle = rawName.replace(/\.[^/.]+$/, '').replace(/[_-]+/g, ' ').trim();
       const chosenCategories = [...uploadCategories];
+      const defaultKeywords = bulkSearchKeywords.trim();
 
       const prefix = isPoster ? 'poster' : 'img';
       return {
@@ -1107,30 +1230,58 @@ export const AddModal: React.FC<AddModalProps> = ({
         niche: (chosenCategories[0] || (isPoster ? 'Cinema' : '')) as NicheCategory,
         tags: chosenCategories.length > 0 ? chosenCategories : (isPoster ? ['Movie Poster', 'Cinema'] : []),
         boardIds: [...selectedBoardIds],
+        searchKeywords: defaultKeywords || undefined,
       };
     } catch (err) {
       console.warn('Error converting image:', err);
       return null;
     }
-  }, [uploadCategories, selectedBoardIds, unitWord, mediaKind]);
+  }, [uploadCategories, selectedBoardIds, bulkSearchKeywords, unitWord, mediaKind]);
 
   // Handle multiple files selected via browse or drop
   const handleMultipleFiles = useCallback(async (files: FileList | File[]) => {
-    if (!files || files.length === 0) return;
-    setIsProcessingFiles(true);
+    // Copy live FileList immediately before any await (clearing input.value mutates live FileList!)
+    const fileList = Array.from(files || []);
+    if (fileList.length === 0) return;
 
-    const newItems: QueuedImageItem[] = [];
-    for (let i = 0; i < files.length; i++) {
-      const file = files[i];
-      if (!file.type.startsWith('image/')) continue;
-      const item = await processImageFile(file);
-      if (item) {
-        newItems.push(item);
-      }
+    const imageFiles = fileList.filter(isSupportedImageFile);
+    if (imageFiles.length === 0) {
+      setPasteNotice({
+        text: 'No supported image files found (PNG, JPG, WebP, GIF, AVIF).',
+        isError: true,
+      });
+      return;
     }
+
+    setIsProcessingFiles(true);
+    const results: (QueuedImageItem | null)[] = new Array(imageFiles.length).fill(null);
+    let cursor = 0;
+    const workerCount = Math.min(3, imageFiles.length);
+
+    await Promise.all(
+      Array.from({ length: workerCount }, async () => {
+        while (cursor < imageFiles.length) {
+          const idx = cursor++;
+          const file = imageFiles[idx];
+          results[idx] = await processImageFile(file);
+        }
+      })
+    );
+
+    const newItems = results.filter((item): item is QueuedImageItem => item !== null);
+    const failedCount = imageFiles.length - newItems.length;
 
     if (newItems.length > 0) {
       setQueuedImages(prev => [...prev, ...newItems]);
+    }
+    if (failedCount > 0) {
+      setPasteNotice({
+        text:
+          newItems.length > 0
+            ? `Queued ${newItems.length} image(s); ${failedCount} file(s) could not be read.`
+            : `Could not read ${failedCount} selected file(s). Please try PNG, JPG, or WebP.`,
+        isError: newItems.length === 0,
+      });
     }
     setIsProcessingFiles(false);
   }, [processImageFile]);
@@ -1313,8 +1464,9 @@ export const AddModal: React.FC<AddModalProps> = ({
   const handleDrop = async (e: React.DragEvent) => {
     e.preventDefault();
     setDragOver(false);
-    if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
-      handleMultipleFiles(e.dataTransfer.files);
+    const droppedFiles = e.dataTransfer.files ? Array.from(e.dataTransfer.files) : [];
+    if (droppedFiles.length > 0) {
+      handleMultipleFiles(droppedFiles);
     }
   };
 
@@ -1449,24 +1601,43 @@ export const AddModal: React.FC<AddModalProps> = ({
     if (activeTab === 'pinterest') setPinterestItems((prev) => prev.map((item) => ({ ...item, boardIds: [] })));
   };
 
-  // Upload Queued Images to Cloudflare R2 and Save
+  // Apply hidden search keywords across all staged items in the active tab
+  const handleApplySearchKeywordsToAll = (rawValue: string) => {
+    const clean = rawValue.slice(0, 2000);
+    setBulkSearchKeywords(clean);
+    const trimmed = clean.trim() || undefined;
+    if (activeTab === 'upload') {
+      setQueuedImages((prev) => prev.map((img) => ({ ...img, searchKeywords: trimmed })));
+    } else if (activeTab === 'youtube') {
+      setYoutubeItems((prev) => prev.map((it) => ({ ...it, searchKeywords: trimmed })));
+    } else if (activeTab === 'pinterest') {
+      setPinterestItems((prev) => prev.map((it) => ({ ...it, searchKeywords: trimmed })));
+    }
+  };
+
+  // Upload Queued Images to Cloudflare R2 and Save (chunked to reliably handle bulk PC uploads)
   const handleUploadQueuedImages = async () => {
     if (queuedImages.length === 0) return;
     setIsUploadingToCloud(true);
     setCloudError('');
     const isPoster = mediaKind === 'poster';
-    setUploadStatusText(`Uploading ${queuedImages.length} ${isPoster ? 'posters' : 'thumbnails'} to Cloudflare R2...`);
+    const unitLabel = isPoster ? 'posters' : 'thumbnails';
+    const snapshotQueue = [...queuedImages];
+    setUploadStatusText(`Uploading 0/${snapshotQueue.length} ${unitLabel}...`);
     setUploadProgress({
       processed: 0,
-      total: queuedImages.length,
-      phase: `Uploading ${queuedImages.length} ${isPoster ? 'posters' : 'thumbnails'} to storage...`,
+      total: snapshotQueue.length,
+      phase: `Uploading ${snapshotQueue.length} ${unitLabel} to storage...`,
     });
 
     let finalItems: ThumbnailItem[] = [];
+    const succeededOrigIds = new Set<string>();
     let cloudOk = false;
-    const payload = queuedImages.map(item => {
+
+    const payload = snapshotQueue.map(item => {
       const itemCategories = item.tags || [];
       const assignedId = item.id.startsWith('poster-') ? item.id : (isPoster ? `poster-${item.id}` : item.id);
+      const cleanKeywords = (item.searchKeywords || '').trim().slice(0, 2000) || undefined;
       return {
         id: assignedId,
         kind: mediaKind,
@@ -1477,7 +1648,8 @@ export const AddModal: React.FC<AddModalProps> = ({
         tags: (itemCategories.length > 0 ? itemCategories : (isPoster ? ['Movie Poster', 'Cinema'] : []))
           .slice(0, 25)
           .map((t) => t.trim().slice(0, 60))
-          .filter(Boolean)
+          .filter(Boolean),
+        searchKeywords: cleanKeywords,
       };
     });
 
@@ -1486,77 +1658,111 @@ export const AddModal: React.FC<AddModalProps> = ({
       if (!token) {
         throw new Error('Admin sign-in is required to upload thumbnails.');
       }
-      const res = await fetch('/api/r2/upload-thumbnail', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify({ items: payload }),
-        signal: AbortSignal.timeout(45_000),
-      });
 
-      if (res.ok) {
-        const data = await res.json();
-        const usesR2Bucket =
-          typeof data?.storageProvider === 'string'
-            ? data.storageProvider === 'cloudflare-r2'
-            : r2Configured;
-        const uploadedMap = new Map<string, string>();
-        const smallMap = new Map<string, string | undefined>();
-        const dimsMap = new Map<string, { width?: number; height?: number }>();
-        const colorMap = new Map<string, string[]>();
-        let allBucketUploaded = true;
-        if (data.items && Array.isArray(data.items)) {
-          data.items.forEach((item: any) => {
-            const key1 = item.originalId;
-            const key2 = item.id;
-            if (item.imageUrl) {
-              if (key1) uploadedMap.set(key1, item.imageUrl);
-              if (key2) uploadedMap.set(key2, item.imageUrl);
-            }
-            if (item.thumbSmallUrl) {
-              if (key1) smallMap.set(key1, item.thumbSmallUrl);
-              if (key2) smallMap.set(key2, item.thumbSmallUrl);
-            }
-            if (item.width || item.height) {
-              const d = { width: item.width, height: item.height };
-              if (key1) dimsMap.set(key1, d);
-              if (key2) dimsMap.set(key2, d);
-            }
-            if (Array.isArray(item.colors)) {
-              if (key1) colorMap.set(key1, item.colors);
-              if (key2) colorMap.set(key2, item.colors);
-            }
-            if (item.uploadedToBucket === false) allBucketUploaded = false;
-          });
-        }
+      const uploadedMap = new Map<string, string>();
+      const smallMap = new Map<string, string | undefined>();
+      const dimsMap = new Map<string, { width?: number; height?: number }>();
+      const colorMap = new Map<string, string[]>();
+      const confirmedIds = new Set<string>();
+      let firstWarning = '';
+      let firstError = '';
 
-        if (usesR2Bucket && !allBucketUploaded) {
-          cloudOk = false;
-          setCloudError(
-            (Array.isArray(data.warnings) && data.warnings[0]) ||
-              'Cloudflare R2 upload failed for one or more items. Check your R2 configuration and try again.'
-          );
-        } else {
-          cloudOk = true;
-          setCloudError('');
-        }
+      const CHUNK_SIZE = 3;
+      const totalBatches = Math.ceil(payload.length / CHUNK_SIZE);
+
+      for (let start = 0; start < payload.length; start += CHUNK_SIZE) {
+        const chunk = payload.slice(start, start + CHUNK_SIZE);
+        const batchNum = Math.floor(start / CHUNK_SIZE) + 1;
+        setUploadStatusText(`Uploading ${start}/${payload.length} ${unitLabel}...`);
         setUploadProgress({
-          processed: queuedImages.length,
-          total: queuedImages.length,
-          phase: 'Finalizing library updates...',
+          processed: start,
+          total: payload.length,
+          phase:
+            totalBatches > 1
+              ? `Uploading batch ${batchNum} of ${totalBatches} to storage...`
+              : `Optimizing and saving ${chunk.length} ${chunk.length === 1 ? unitWord.toLowerCase() : unitLabel}...`,
         });
 
-        finalItems = queuedImages.map((img, idx) => {
-          const itemCategories = img.tags || [];
-          const payloadItem = payload[idx];
-          const assignedId = data.items?.[idx]?.id || payloadItem?.id || img.id;
-          const r2Url = uploadedMap.get(img.id) || uploadedMap.get(payloadItem?.id) || uploadedMap.get(assignedId) || img.dataUrl;
-          const smallUrl = smallMap.get(img.id) || smallMap.get(payloadItem?.id) || smallMap.get(assignedId);
-          const dims = dimsMap.get(img.id) || dimsMap.get(payloadItem?.id) || dimsMap.get(assignedId);
+        const res = await fetch('/api/r2/upload-thumbnail', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({ items: chunk }),
+          signal: AbortSignal.timeout(45_000),
+        });
 
-          return {
+        const end = Math.min(start + chunk.length, payload.length);
+        if (res.ok) {
+          const data = await res.json();
+          const usesR2Bucket =
+            typeof data?.storageProvider === 'string'
+              ? data.storageProvider === 'cloudflare-r2'
+              : r2Configured;
+          if (data.items && Array.isArray(data.items)) {
+            data.items.forEach((item: any) => {
+              const key1 = item.originalId;
+              const key2 = item.id;
+              const uploadedOk = item.dbSaved !== false && (!usesR2Bucket || item.uploadedToBucket === true);
+              if (uploadedOk && item.imageUrl) {
+                if (key1) confirmedIds.add(key1);
+                if (key2) confirmedIds.add(key2);
+              }
+              if (item.imageUrl) {
+                if (key1) uploadedMap.set(key1, item.imageUrl);
+                if (key2) uploadedMap.set(key2, item.imageUrl);
+              }
+              if (item.thumbSmallUrl) {
+                if (key1) smallMap.set(key1, item.thumbSmallUrl);
+                if (key2) smallMap.set(key2, item.thumbSmallUrl);
+              }
+              if (item.width || item.height) {
+                const d = { width: item.width, height: item.height };
+                if (key1) dimsMap.set(key1, d);
+                if (key2) dimsMap.set(key2, d);
+              }
+              if (Array.isArray(item.colors)) {
+                if (key1) colorMap.set(key1, item.colors);
+                if (key2) colorMap.set(key2, item.colors);
+              }
+            });
+          }
+          if (!firstWarning && Array.isArray(data.warnings) && data.warnings[0]) {
+            firstWarning = data.warnings[0];
+          }
+        } else {
+          const errData = await res.json().catch(() => null);
+          if (!firstError) {
+            firstError = errData?.error || 'Upload request failed. Please check your connection and try again.';
+          }
+        }
+
+        setUploadStatusText(`Uploading ${end}/${payload.length} ${unitLabel}...`);
+        setUploadProgress({
+          processed: end,
+          total: payload.length,
+          phase: `Processed ${end} of ${payload.length} ${unitLabel}...`,
+        });
+      }
+
+      const mappedEntries: { item: ThumbnailItem; queueIndex: number }[] = [];
+      snapshotQueue.forEach((img, idx) => {
+        const payloadItem = payload[idx];
+        const isConfirmed = confirmedIds.has(img.id) || confirmedIds.has(payloadItem.id);
+        if (!isConfirmed) return;
+
+        succeededOrigIds.add(img.id);
+        const itemCategories = img.tags || [];
+        const assignedId = payloadItem.id || img.id;
+        const r2Url = uploadedMap.get(img.id) || uploadedMap.get(assignedId) || img.dataUrl;
+        const smallUrl = smallMap.get(img.id) || smallMap.get(assignedId);
+        const dims = dimsMap.get(img.id) || dimsMap.get(assignedId);
+        const cleanKeywords = (img.searchKeywords || '').trim().slice(0, 2000) || undefined;
+
+        mappedEntries.push({
+          queueIndex: idx,
+          item: {
             id: assignedId,
             kind: mediaKind,
             title: img.title || `Curated ${unitWord}`,
@@ -1571,63 +1777,58 @@ export const AddModal: React.FC<AddModalProps> = ({
             width: dims?.width,
             height: dims?.height,
             ocrText: '',
+            searchKeywords: cleanKeywords,
             emotion: 'Curious',
             breakdownNotes: isPoster ? 'Uploaded movie poster.' : 'Uploaded thumbnail design.',
             source: 'r2-storage',
             createdAt: new Date().toISOString(),
-            likesCount: 0
-          };
+            likesCount: 0,
+          },
         });
+      });
+
+      finalItems = mappedEntries.map((entry) => entry.item);
+
+      if (firstError) {
+        cloudOk = false;
+        setCloudError(firstError);
+      } else if (succeededOrigIds.size < snapshotQueue.length) {
+        cloudOk = false;
+        setCloudError(
+          firstWarning ||
+            `Uploaded ${succeededOrigIds.size} of ${snapshotQueue.length} ${unitLabel}. Remaining item(s) kept in queue so you can retry.`
+        );
       } else {
-        const errData = await res.json().catch(() => null);
-        throw new Error(errData?.error || 'Cloudflare R2 upload route returned an error');
+        cloudOk = true;
+        setCloudError('');
       }
     } catch (err: any) {
-      console.warn('Fallback to local storage upload:', err);
-      if (err?.message) {
-        setCloudError(err.message);
-      }
-      finalItems = queuedImages.map((img, idx) => {
-        const itemCategories = img.tags || [];
-        const payloadItem = payload[idx];
-        const assignedId = payloadItem?.id || img.id;
-        return {
-          id: assignedId,
-          kind: mediaKind,
-          title: img.title || `Curated ${unitWord}`,
-          creator: img.creator || (isPoster ? 'Cinema' : 'Creator'),
-          imageUrl: img.dataUrl,
-          sourceUrl: img.dataUrl,
-          niche: (itemCategories[0] || (isPoster ? 'Cinema' : '')) as NicheCategory,
-          styles: ['Face Close-up', 'High-Contrast Glow'],
-          tags: itemCategories.length > 0 ? itemCategories : (isPoster ? ['Movie Poster', 'Cinema'] : []),
-          colors: [],
-          ocrText: '',
-          emotion: 'Curious',
-          breakdownNotes: isPoster ? 'Uploaded movie poster.' : 'Uploaded thumbnail design.',
-          source: 'r2-storage',
-          createdAt: new Date().toISOString(),
-          likesCount: 0
-        };
-      });
+      console.warn('Batch upload notice:', err);
+      const isTimeout = err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError');
+      setCloudError(
+        isTimeout
+          ? 'Upload request timed out. Remaining items are still queued so you can retry.'
+          : err?.message || 'Cloud sync failed. Check your connection and try again.'
+      );
+      cloudOk = false;
     } finally {
       setIsUploadingToCloud(false);
       setUploadStatusText('');
       setUploadProgress(null);
     }
 
-    if (!cloudOk) {
-      setCloudError(prev => prev || 'Cloud sync failed — these items are local-only and will disappear on refresh. Check your connection and try again.');
-    }
-
     if (finalItems.length > 0) {
       // Save each thumbnail to all boards specifically assigned to that thumbnail
       const boardAssignments = new Map<string, string[]>();
-      finalItems.forEach((finalItem, idx) => {
-        const itemBoardIds = queuedImages[idx]?.boardIds || [];
-        itemBoardIds.forEach((boardId) => {
+      snapshotQueue.forEach((origImg) => {
+        if (!succeededOrigIds.has(origImg.id)) return;
+        const matchedFinal = finalItems.find(
+          (fi) => fi.id === origImg.id || fi.id === `poster-${origImg.id}`
+        );
+        if (!matchedFinal) return;
+        (origImg.boardIds || []).forEach((boardId) => {
           const list = boardAssignments.get(boardId) || [];
-          list.push(finalItem.id);
+          list.push(matchedFinal.id);
           boardAssignments.set(boardId, list);
         });
       });
@@ -1645,9 +1846,14 @@ export const AddModal: React.FC<AddModalProps> = ({
       } else {
         finalItems.forEach(item => onAddThumbnail(item));
       }
-      // Stay open on sync failure so the warning banner is seen; the user
-      // can retry instead of losing the queue.
-      if (cloudOk) onClose();
+    }
+
+    if (cloudOk) {
+      onBatchSaved?.(finalItems.length, 'upload');
+      onClose();
+    } else if (succeededOrigIds.size > 0) {
+      // Remove already-uploaded items so retrying never duplicates them
+      setQueuedImages((prev) => prev.filter((img) => !succeededOrigIds.has(img.id)));
     }
   };
 
@@ -1734,6 +1940,7 @@ export const AddModal: React.FC<AddModalProps> = ({
               niche: (chosenCategories[0] || '') as NicheCategory,
               tags: [...chosenCategories],
               boardIds: [...selectedBoardIds],
+              searchKeywords: bulkSearchKeywords.trim() || undefined,
               views,
               publishedTime,
               selected: true
@@ -1793,6 +2000,7 @@ export const AddModal: React.FC<AddModalProps> = ({
             niche: (chosenCategories[0] || '') as NicheCategory,
             tags: [...chosenCategories],
             boardIds: [...selectedBoardIds],
+            searchKeywords: bulkSearchKeywords.trim() || undefined,
             views: it.views ? (formatShortViews(it.views) || it.views) : '',
             publishedTime: it.publishedTime || '',
             selected: true
@@ -1861,6 +2069,7 @@ export const AddModal: React.FC<AddModalProps> = ({
           niche: (chosenCategories[0] || '') as NicheCategory,
           tags: [...chosenCategories],
           boardIds: [...selectedBoardIds],
+          searchKeywords: bulkSearchKeywords.trim() || undefined,
           selected: true
         });
       });
@@ -1922,6 +2131,7 @@ export const AddModal: React.FC<AddModalProps> = ({
           .filter(Boolean),
         colors: [],
         ocrText: '',
+        searchKeywords: (item.searchKeywords || '').trim().slice(0, 2000) || undefined,
         emotion: 'Curious',
         breakdownNotes: isPoster ? 'Uploaded movie poster.' : 'Auto-extracted inspiration thumbnail.',
         viewsEstimate: item.views,
@@ -1956,6 +2166,7 @@ export const AddModal: React.FC<AddModalProps> = ({
             .slice(0, 25)
             .map((t) => String(t).trim().slice(0, 60))
             .filter(Boolean),
+          searchKeywords: (item.searchKeywords || '').trim().slice(0, 2000) || undefined,
           views: item.views ? String(item.views).slice(0, 40) : undefined,
           viewsEstimate: item.views ? String(item.views).slice(0, 40) : undefined,
           publishedTime: item.publishedTime ? String(item.publishedTime).slice(0, 60) : undefined
@@ -2314,93 +2525,174 @@ export const AddModal: React.FC<AddModalProps> = ({
   };
 
   const renderBoardPanel = () => (
-    <div className="p-4 bg-[#151821] border border-white/[0.08] rounded-[14px] space-y-3 text-white">
-      <div className="flex items-center justify-between gap-2 text-xs">
+    <div className="bg-[#151821] border border-white/[0.08] rounded-[14px] text-white overflow-hidden">
+      <div
+        role="button"
+        tabIndex={0}
+        aria-expanded={isBoardsPanelOpen}
+        onClick={() => setIsBoardsPanelOpen((prev) => !prev)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            setIsBoardsPanelOpen((prev) => !prev);
+          }
+        }}
+        className="w-full px-4 py-3 flex items-center justify-between gap-2 text-xs cursor-pointer hover:bg-white/[0.03] transition-colors select-none"
+      >
         <span className="font-semibold text-white/90 text-[11px] flex items-center gap-1.5">
           <Bookmark className="w-3.5 h-3.5 text-white/60 shrink-0" />
           <span>Apply boards to all ({activeReviewCount})</span>
         </span>
-        {user && !isAddingBoardInPanel && (
-          <button
-            type="button"
-            onClick={() => setIsAddingBoardInPanel(true)}
-            className="text-[11px] font-semibold text-white/70 hover:text-white flex items-center gap-1 cursor-pointer transition-colors shrink-0"
-          >
-            <IconPlus className="w-3 h-3" />
-            <span>New Board</span>
-          </button>
-        )}
+        <div className="flex items-center gap-2 shrink-0">
+          <span className="text-[11px] text-white/50 truncate max-w-[120px]">
+            {activeBoardName}
+          </span>
+          <ChevronDown
+            className={`w-4 h-4 text-white/55 transition-transform duration-200 ${
+              isBoardsPanelOpen ? 'rotate-180' : ''
+            }`}
+          />
+        </div>
       </div>
 
-      {isAddingBoardInPanel && (
-        <form onSubmit={handleAddBoardFromPanel} className="flex items-center gap-2 p-2 bg-[#0e0e10] border border-white/10 rounded-[10px]">
-          <input
-            type="text"
-            value={newBoardPanelName}
-            onChange={(e) => setNewBoardPanelName(e.target.value)}
-            placeholder="Board name..."
-            className="flex-1 bg-transparent text-xs text-white placeholder-white/30 focus:outline-none"
-            autoFocus
-          />
-          <button
-            type="submit"
-            disabled={!newBoardPanelName.trim()}
-            className="px-2.5 py-1 rounded-[8px] bg-white hover:bg-white/90 disabled:opacity-40 text-black font-semibold text-[11px] flex items-center gap-1 cursor-pointer transition-colors"
-          >
-            <IconCheck className="w-3 h-3" />
-            <span>Add</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setIsAddingBoardInPanel(false);
-              setNewBoardPanelName('');
-            }}
-            className="p-1 text-white/40 hover:text-white cursor-pointer"
-          >
-            <IconClose className="w-3.5 h-3.5" />
-          </button>
-        </form>
-      )}
+      {isBoardsPanelOpen && (
+        <div className="px-4 pb-4 pt-1 border-t border-white/[0.06] space-y-3">
+          <div className="flex items-center justify-between gap-2 text-xs">
+            <span className="text-[11px] text-white/45">
+              Assign boards across selected items
+            </span>
+            {user && !isAddingBoardInPanel && (
+              <button
+                type="button"
+                onClick={() => setIsAddingBoardInPanel(true)}
+                className="text-[11px] font-semibold text-white/70 hover:text-white flex items-center gap-1 cursor-pointer transition-colors shrink-0"
+              >
+                <IconPlus className="w-3 h-3" />
+                <span>New Board</span>
+              </button>
+            )}
+          </div>
 
-      <div className="flex flex-wrap items-center gap-1.5">
-        <button
-          type="button"
-          onClick={handleClearBoardsForAll}
-          className={`px-2.5 py-1.5 rounded-[8px] text-xs font-semibold transition-all cursor-pointer flex items-center gap-1 whitespace-nowrap ${
-            activeStageBoardIds.length === 0
-              ? 'bg-white text-black font-bold shadow-xs'
-              : 'bg-white/[0.06] hover:bg-white/[0.12] text-white/80 border border-white/10'
-          }`}
-        >
-          <span>{activeStageBoardIds.length === 0 ? '✓ ' : ''}</span>
-          <span>Feed only</span>
-        </button>
+          {isAddingBoardInPanel && (
+            <form onSubmit={handleAddBoardFromPanel} className="flex items-center gap-2 p-2 bg-[#0e0e10] border border-white/10 rounded-[10px]">
+              <input
+                type="text"
+                value={newBoardPanelName}
+                onChange={(e) => setNewBoardPanelName(e.target.value)}
+                placeholder="Board name..."
+                className="flex-1 bg-transparent text-xs text-white placeholder-white/30 focus:outline-none"
+                autoFocus
+              />
+              <button
+                type="submit"
+                disabled={!newBoardPanelName.trim()}
+                className="px-2.5 py-1 rounded-[8px] bg-white hover:bg-white/90 disabled:opacity-40 text-black font-semibold text-[11px] flex items-center gap-1 cursor-pointer transition-colors"
+              >
+                <IconCheck className="w-3 h-3" />
+                <span>Add</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setIsAddingBoardInPanel(false);
+                  setNewBoardPanelName('');
+                }}
+                className="p-1 text-white/40 hover:text-white cursor-pointer"
+              >
+                <IconClose className="w-3.5 h-3.5" />
+              </button>
+            </form>
+          )}
 
-        {activeCollections.map((board) => {
-          const isSelected = selectedBoardIds.includes(board.id);
-          return (
+          <div className="flex flex-wrap items-center gap-1.5">
             <button
-              key={board.id}
               type="button"
-              onClick={() => handleToggleBoardForAll(board.id)}
+              onClick={handleClearBoardsForAll}
               className={`px-2.5 py-1.5 rounded-[8px] text-xs font-semibold transition-all cursor-pointer flex items-center gap-1 whitespace-nowrap ${
-                isSelected
+                activeStageBoardIds.length === 0
                   ? 'bg-white text-black font-bold shadow-xs'
                   : 'bg-white/[0.06] hover:bg-white/[0.12] text-white/80 border border-white/10'
               }`}
             >
-              <span>{isSelected ? '✓ ' : '+ '}</span>
-              <span>{board.name}</span>
+              <span>{activeStageBoardIds.length === 0 ? '✓ ' : ''}</span>
+              <span>Feed only</span>
             </button>
-          );
-        })}
+
+            {activeCollections.map((board) => {
+              const isSelected = selectedBoardIds.includes(board.id);
+              return (
+                <button
+                  key={board.id}
+                  type="button"
+                  onClick={() => handleToggleBoardForAll(board.id)}
+                  className={`px-2.5 py-1.5 rounded-[8px] text-xs font-semibold transition-all cursor-pointer flex items-center gap-1 whitespace-nowrap ${
+                    isSelected
+                      ? 'bg-white text-black font-bold shadow-xs'
+                      : 'bg-white/[0.06] hover:bg-white/[0.12] text-white/80 border border-white/10'
+                  }`}
+                >
+                  <span>{isSelected ? '✓ ' : '+ '}</span>
+                  <span>{board.name}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          {activeCollections.length === 0 && (
+            <p className="text-[11px] text-white/40">
+              No boards yet — create one above or save directly to your main Feed.
+            </p>
+          )}
+        </div>
+      )}
+    </div>
+  );
+
+  const renderSearchKeywordsPanel = () => (
+    <div className="bg-[#151821] border border-white/[0.08] rounded-[14px] text-white overflow-hidden">
+      <div
+        role="button"
+        tabIndex={0}
+        aria-expanded={isSearchKeywordsPanelOpen}
+        onClick={() => setIsSearchKeywordsPanelOpen((prev) => !prev)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            setIsSearchKeywordsPanelOpen((prev) => !prev);
+          }
+        }}
+        className="w-full px-4 py-3 flex items-center justify-between gap-2 text-xs cursor-pointer hover:bg-white/[0.03] transition-colors select-none"
+      >
+        <span className="font-semibold text-white/90 text-[11px] flex items-center gap-1.5">
+          <Search className="w-3.5 h-3.5 text-white/60 shrink-0" />
+          <span>Hidden search keywords</span>
+        </span>
+        <div className="flex items-center gap-2 shrink-0">
+          <span className="text-[11px] text-white/50 truncate max-w-[110px]">
+            {bulkSearchKeywords.trim() ? 'Set' : 'Optional'}
+          </span>
+          <ChevronDown
+            className={`w-4 h-4 text-white/55 transition-transform duration-200 ${
+              isSearchKeywordsPanelOpen ? 'rotate-180' : ''
+            }`}
+          />
+        </div>
       </div>
 
-      {activeCollections.length === 0 && (
-        <p className="text-[11px] text-white/40">
-          No boards yet — create one above or save directly to your main Feed.
-        </p>
+      {isSearchKeywordsPanelOpen && (
+        <div className="px-4 pb-4 pt-1 border-t border-white/[0.06] space-y-2">
+          <p className="text-[11px] text-white/50 leading-relaxed">
+            Describe what&apos;s in the image for search (e.g. red arrow, shocked face, holding cash). Never shown on cards.
+          </p>
+          <textarea
+            rows={2}
+            value={bulkSearchKeywords}
+            onChange={(e) => handleApplySearchKeywordsToAll(e.target.value)}
+            placeholder="Apply hidden search keywords to all items..."
+            maxLength={2000}
+            className="w-full px-2.5 py-2 bg-[#090a0d] border border-white/[0.08] rounded-[10px] text-xs text-white placeholder:text-white/30 focus:outline-none focus:border-white/25 resize-none"
+          />
+        </div>
       )}
     </div>
   );
@@ -2421,10 +2713,14 @@ export const AddModal: React.FC<AddModalProps> = ({
         ref={fileInputRef}
         type="file"
         multiple
-        accept="image/*"
+        accept="image/*,.png,.jpg,.jpeg,.webp,.gif,.avif"
         onChange={(e) => {
-          if (e.target.files) handleMultipleFiles(e.target.files);
+          // Copy FileList before resetting input value (which clears the live FileList)
+          const selectedFiles = e.target.files ? Array.from(e.target.files) : [];
           e.target.value = '';
+          if (selectedFiles.length > 0) {
+            void handleMultipleFiles(selectedFiles);
+          }
         }}
         className="hidden"
       />
@@ -3002,6 +3298,18 @@ export const AddModal: React.FC<AddModalProps> = ({
                             className="w-full px-2.5 py-1 bg-[#090a0d] border border-white/[0.08] rounded-[8px] text-[11px] text-white/80 placeholder:text-white/30 focus:outline-none focus:border-white/25"
                           />
 
+                          <input
+                            type="text"
+                            value={img.searchKeywords || ''}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              setQueuedImages(prev => prev.map((p, i) => i === index ? { ...p, searchKeywords: val } : p));
+                            }}
+                            placeholder="Hidden search tags / what's in image..."
+                            maxLength={2000}
+                            className="w-full px-2.5 py-1 bg-[#090a0d] border border-white/[0.08] rounded-[8px] text-[11px] text-white/75 placeholder:text-white/30 focus:outline-none focus:border-white/25"
+                          />
+
                           <div className="pt-0.5 space-y-2">
                             <ItemCategoryMultiSelect
                               selectedCategories={img.tags || []}
@@ -3164,6 +3472,18 @@ export const AddModal: React.FC<AddModalProps> = ({
                               )}
                             </div>
 
+                            <input
+                              type="text"
+                              value={item.searchKeywords || ''}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                setYoutubeItems(prev => prev.map((p, i) => i === index ? { ...p, searchKeywords: val } : p));
+                              }}
+                              placeholder="Hidden search tags / what's in image..."
+                              maxLength={2000}
+                              className="w-full px-2.5 py-1 bg-[#090a0d] border border-white/[0.08] rounded-[8px] text-[11px] text-white/75 placeholder:text-white/30 focus:outline-none focus:border-white/25"
+                            />
+
                             <div className="pt-0.5 space-y-2">
                               <ItemCategoryMultiSelect
                                 selectedCategories={item.tags || []}
@@ -3305,6 +3625,18 @@ export const AddModal: React.FC<AddModalProps> = ({
                               className="w-full px-2.5 py-1 bg-[#090a0d] border border-white/[0.08] rounded-[8px] text-[11px] text-white/85 placeholder:text-white/30 focus:outline-none focus:border-white/25"
                             />
 
+                            <input
+                              type="text"
+                              value={item.searchKeywords || ''}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                setPinterestItems(prev => prev.map((p, i) => i === index ? { ...p, searchKeywords: val } : p));
+                              }}
+                              placeholder="Hidden search tags / what's in image..."
+                              maxLength={2000}
+                              className="w-full px-2.5 py-1 bg-[#090a0d] border border-white/[0.08] rounded-[8px] text-[11px] text-white/75 placeholder:text-white/30 focus:outline-none focus:border-white/25"
+                            />
+
                             <div className="pt-0.5 space-y-2">
                               <ItemCategoryMultiSelect
                                 selectedCategories={item.tags || []}
@@ -3378,6 +3710,7 @@ export const AddModal: React.FC<AddModalProps> = ({
                 )}
 
                 {renderBoardPanel()}
+                {renderSearchKeywordsPanel()}
               </div>
 
               {/* Sticky Confirmation Footer */}

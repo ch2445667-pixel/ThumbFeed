@@ -31,6 +31,7 @@ import { useBoardItems, useGallery, useGalleryFacets, useInvalidateGallery } fro
 import { extractItemFingerprint } from '../lib/thumbnailDedupe';
 import { formatShortViews } from '../lib/formatViews';
 import { updateCachedYouTubeDetail } from '../lib/youtubeMetadataCache';
+import { doesThumbnailMatchSearch } from '../lib/searchMatch';
 import {
   getResponsiveCardImageUrl,
   isImageLoaded,
@@ -498,15 +499,9 @@ export default function HomePage() {
       resolved = selectedBoardItemsQuery.data;
     }
 
-    const q = debouncedSearch.trim().toLowerCase();
+    const q = debouncedSearch.trim();
     if (q) {
-      resolved = resolved.filter(
-        (item) =>
-          (item.title || '').toLowerCase().includes(q) ||
-          (item.creator || '').toLowerCase().includes(q) ||
-          (item.niche || '').toLowerCase().includes(q) ||
-          (Array.isArray(item.tags) && item.tags.some((t) => (t || '').toLowerCase().includes(q)))
-      );
+      resolved = resolved.filter((item) => doesThumbnailMatchSearch(item, q));
     }
     return resolved;
   }, [selectedBoardId, selectedBoardObj, selectedBoardItemsQuery.data, galleryItems, debouncedSearch]);
@@ -697,18 +692,25 @@ export default function HomePage() {
 
   const handleEditMetadata = useCallback(async (
     item: ThumbnailItem,
-    updates: { title: string; creator: string; viewsEstimate: string }
+    updates: { title: string; creator: string; viewsEstimate: string; searchKeywords?: string }
   ) => {
     const cleanTitle = updates.title.trim().slice(0, 180) || item.title;
     const cleanCreator = updates.creator.trim().slice(0, 100);
     const rawViews = updates.viewsEstimate.trim();
     const cleanViews = rawViews ? formatShortViews(rawViews) || rawViews.slice(0, 32) : '';
+    const hasSearchKeywordsUpdate = typeof updates.searchKeywords === 'string';
+    const cleanSearchKeywords = hasSearchKeywordsUpdate
+      ? updates.searchKeywords!.trim().slice(0, 2000)
+      : undefined;
 
     const updated: ThumbnailItem = {
       ...item,
       title: cleanTitle,
       creator: cleanCreator || undefined,
       viewsEstimate: cleanViews || undefined,
+      ...(hasSearchKeywordsUpdate
+        ? { searchKeywords: cleanSearchKeywords || undefined }
+        : {}),
     };
 
     updateCachedYouTubeDetail(updated, {
@@ -732,6 +734,9 @@ export default function HomePage() {
                   title: cleanTitle,
                   creator: cleanCreator || undefined,
                   viewsEstimate: cleanViews || undefined,
+                  ...(hasSearchKeywordsUpdate
+                    ? { searchKeywords: cleanSearchKeywords || undefined }
+                    : {}),
                 }
               : it
           ),
@@ -757,6 +762,7 @@ export default function HomePage() {
           title: cleanTitle,
           creator: cleanCreator,
           viewsEstimate: cleanViews,
+          ...(hasSearchKeywordsUpdate ? { searchKeywords: cleanSearchKeywords } : {}),
         }),
       });
       if (res.ok) {

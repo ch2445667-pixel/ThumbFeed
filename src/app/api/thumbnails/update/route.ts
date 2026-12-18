@@ -20,12 +20,17 @@ const updateSchema = z
     title: z.string().trim().min(1).max(180).optional(),
     creator: z.string().trim().max(100).optional(),
     viewsEstimate: z.string().trim().max(40).optional(),
+    searchKeywords: z.string().trim().max(2000).optional(),
   })
   .refine((v) => Boolean(v.id || v.imageUrl), {
     message: 'Valid id or imageUrl is required',
   })
   .refine(
-    (v) => v.title !== undefined || v.creator !== undefined || v.viewsEstimate !== undefined,
+    (v) =>
+      v.title !== undefined ||
+      v.creator !== undefined ||
+      v.viewsEstimate !== undefined ||
+      v.searchKeywords !== undefined,
     { message: 'At least one metadata field is required' }
   );
 
@@ -57,10 +62,10 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const { id, imageUrl, title, creator, viewsEstimate } = parsed.data;
+    const { id, imageUrl, title, creator, viewsEstimate, searchKeywords } = parsed.data;
     const updated = await updateGalleryItemMetadata(
       { id, imageUrl },
-      { title, creator, viewsEstimate }
+      { title, creator, viewsEstimate, searchKeywords }
     );
     if (!updated) {
       return NextResponse.json({ error: 'Thumbnail not found' }, { status: 404 });

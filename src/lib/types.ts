@@ -47,6 +47,11 @@ export interface ThumbnailItem {
   width?: number;
   height?: number;
   ocrText?: string;
+  /**
+   * Hidden admin-entered visual description / custom search keywords.
+   * Indexed for search across the gallery & boards, never rendered on cards or public views.
+   */
+  searchKeywords?: string;
   emotion?: 'Shocked' | 'Intense' | 'Curious' | 'Happy' | 'Mysterious' | 'Urgent' | 'Confident';
   breakdownNotes?: string;
   viewsEstimate?: string;

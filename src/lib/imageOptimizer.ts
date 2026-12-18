@@ -15,6 +15,17 @@ export function getYoutubeJpgUrl(videoId: string, quality: 'maxres' | 'hq' = 'ma
   return `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`;
 }
 
+function readBlobAsDataUrl(blob: Blob): Promise<string> {
+  return new Promise((resolve) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      resolve(typeof reader.result === 'string' ? reader.result : '');
+    };
+    reader.onerror = () => resolve('');
+    reader.readAsDataURL(blob);
+  });
+}
+
 /**
  * Converts any Image File, PNG Data URL, or Image to a high-speed compressed JPG Data URL
  * @param source File object, Data URL string, or Image URL
@@ -36,6 +47,7 @@ export async function convertToJpg(
   return new Promise((resolve) => {
     let srcUrl = '';
     let isObjectUrl = false;
+    let settled = false;
 
     if (source instanceof Blob) {
       srcUrl = URL.createObjectURL(source);
@@ -52,7 +64,9 @@ export async function convertToJpg(
     }
 
     const img = new Image();
-    img.crossOrigin = 'anonymous';
+    if (!isObjectUrl && !srcUrl.startsWith('data:')) {
+      img.crossOrigin = 'anonymous';
+    }
 
     const cleanUp = () => {
       if (isObjectUrl) {
@@ -60,24 +74,36 @@ export async function convertToJpg(
       }
     };
 
-    const fallbackTimeout = setTimeout(() => {
+    const resolveWithFallback = async () => {
+      if (settled) return;
+      settled = true;
       cleanUp();
-      resolve(typeof source === 'string' ? source : srcUrl);
-    }, 4000);
+      if (source instanceof Blob) {
+        // Never resolve a revoked blob: URL; read actual data URL so server upload & preview succeed.
+        const rawDataUrl = await readBlobAsDataUrl(source);
+        resolve(rawDataUrl);
+      } else {
+        resolve(source);
+      }
+    };
+
+    const fallbackTimeout = setTimeout(() => {
+      void resolveWithFallback();
+    }, 12000);
 
     img.onload = () => {
+      if (settled) return;
       clearTimeout(fallbackTimeout);
       try {
         let width = img.naturalWidth || img.width;
         let height = img.naturalHeight || img.height;
 
         if (width === 0 || height === 0) {
-          cleanUp();
-          resolve(srcUrl);
+          void resolveWithFallback();
           return;
         }
 
-        // Scale down if exceeds maxDimension (maintaining 16:9 aspect ratio)
+        // Scale down if exceeds maxDimension (maintaining aspect ratio)
         if (width > maxDimension || height > maxDimension) {
           if (width > height) {
             height = Math.round((height * maxDimension) / width);
@@ -94,8 +120,7 @@ export async function convertToJpg(
 
         const ctx = canvas.getContext('2d', { alpha: false });
         if (!ctx) {
-          cleanUp();
-          resolve(srcUrl);
+          void resolveWithFallback();
           return;
         }
 
@@ -108,19 +133,18 @@ export async function convertToJpg(
 
         // Convert to JPG data URL
         const jpgDataUrl = canvas.toDataURL('image/jpeg', quality);
+        settled = true;
         cleanUp();
         resolve(jpgDataUrl);
       } catch (err) {
-        console.warn('Could not convert to JPG via canvas (likely CORS), falling back to source URL:', err);
-        cleanUp();
-        resolve(srcUrl);
+        console.warn('Could not convert to JPG via canvas (falling back):', err);
+        void resolveWithFallback();
       }
     };
 
     img.onerror = () => {
       clearTimeout(fallbackTimeout);
-      cleanUp();
-      resolve(typeof source === 'string' ? source : srcUrl);
+      void resolveWithFallback();
     };
 
     img.src = srcUrl;

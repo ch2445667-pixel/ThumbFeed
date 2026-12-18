@@ -63,6 +63,7 @@ import { isSafeExternalHttpUrl } from './urlSafety';
 import { readResponseBufferWithLimit, safeExternalFetch } from './ssrfFetch';
 import { ColorFamily } from './colorFamilies';
 import { ThumbnailItem, VisualStyle } from './types';
+import { doesThumbnailMatchSearch } from './searchMatch';
 
 export const MCP_TOOL_CATALOG: McpToolCatalogEntry[] = [
   {
@@ -786,13 +787,7 @@ export function createThumbFeedMcpServer(ctx: McpAuthContext): McpServer {
             );
           }
           if (needle) {
-            matched = matched.filter(
-              (it) =>
-                (it.title || '').toLowerCase().includes(needle) ||
-                (it.creator || '').toLowerCase().includes(needle) ||
-                (it.ocrText || '').toLowerCase().includes(needle) ||
-                (it.tags || []).some((t) => t.toLowerCase().includes(needle))
-            );
+            matched = matched.filter((it) => doesThumbnailMatchSearch(it, needle));
           }
           const offset = page * limit;
           const sliced = matched.slice(offset, offset + limit);
@@ -1105,6 +1100,7 @@ export function createThumbFeedMcpServer(ctx: McpAuthContext): McpServer {
         viewsEstimate: z.string().trim().max(40).optional(),
         sourceUrl: z.string().trim().max(2048).optional(),
         ocrText: z.string().trim().max(2000).optional(),
+        searchKeywords: z.string().trim().max(2000).optional(),
         isFavorite: z.boolean().optional(),
         collectionId: z.string().trim().max(128).optional(),
       },
@@ -1171,6 +1167,7 @@ export function createThumbFeedMcpServer(ctx: McpAuthContext): McpServer {
           viewsEstimate: resolvedViews,
           publishedTime: resolvedPublishedTime,
           ocrText: args.ocrText,
+          searchKeywords: args.searchKeywords,
           isFavorite: args.isFavorite,
         });
 
@@ -1234,6 +1231,7 @@ export function createThumbFeedMcpServer(ctx: McpAuthContext): McpServer {
         styles: z.array(z.string().trim().max(80)).max(15).optional(),
         viewsEstimate: z.string().trim().max(40).optional(),
         ocrText: z.string().trim().max(2000).optional(),
+        searchKeywords: z.string().trim().max(2000).optional(),
         breakdownNotes: z.string().trim().max(4000).optional(),
         emotion: z.enum(['Shocked', 'Intense', 'Curious', 'Happy', 'Mysterious', 'Urgent', 'Confident']).nullable().optional(),
         isFavorite: z.boolean().optional(),
@@ -1252,6 +1250,7 @@ export function createThumbFeedMcpServer(ctx: McpAuthContext): McpServer {
             styles: args.styles as VisualStyle[] | undefined,
             viewsEstimate: args.viewsEstimate,
             ocrText: args.ocrText,
+            searchKeywords: args.searchKeywords,
             breakdownNotes: args.breakdownNotes,
             emotion: args.emotion,
             isFavorite: args.isFavorite,

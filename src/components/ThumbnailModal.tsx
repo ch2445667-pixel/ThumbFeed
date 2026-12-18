@@ -16,7 +16,7 @@ interface ThumbnailModalProps {
   onEditTitle?: (item: ThumbnailItem, title: string) => void;
   onEditMetadata?: (
     item: ThumbnailItem,
-    updates: { title: string; creator: string; viewsEstimate: string }
+    updates: { title: string; creator: string; viewsEstimate: string; searchKeywords?: string }
   ) => void;
   collections?: CollectionBoard[];
   onCollectionsChange?: (cols: CollectionBoard[]) => void;
@@ -37,6 +37,7 @@ export const ThumbnailModal: React.FC<ThumbnailModalProps> = ({
   const [draftTitle, setDraftTitle] = useState('');
   const [draftCreator, setDraftCreator] = useState('');
   const [draftViews, setDraftViews] = useState('');
+  const [draftSearchKeywords, setDraftSearchKeywords] = useState('');
   const [isAddingBoard, setIsAddingBoard] = useState(false);
   const [newBoardName, setNewBoardName] = useState('');
   const [downloadFormat, setDownloadFormat] = useState<'jpg' | 'png'>('jpg');
@@ -50,6 +51,7 @@ export const ThumbnailModal: React.FC<ThumbnailModalProps> = ({
     setDraftTitle('');
     setDraftCreator('');
     setDraftViews('');
+    setDraftSearchKeywords('');
     setIsAddingBoard(false);
     setNewBoardName('');
     setImgFailed(false);
@@ -105,6 +107,7 @@ export const ThumbnailModal: React.FC<ThumbnailModalProps> = ({
     setDraftTitle(resolved.title || item.title || '');
     setDraftCreator(resolved.creator || '');
     setDraftViews(shortViews || resolved.views || '');
+    setDraftSearchKeywords(item.searchKeywords || '');
     setIsEditingDetails(true);
   };
 
@@ -115,12 +118,14 @@ export const ThumbnailModal: React.FC<ThumbnailModalProps> = ({
     const nextCreator = draftCreator.trim();
     const rawViews = draftViews.trim();
     const nextViews = rawViews ? formatShortViews(rawViews) || rawViews : '';
+    const nextSearchKeywords = draftSearchKeywords.trim();
 
     if (onEditMetadata) {
       onEditMetadata(item, {
         title: nextTitle,
         creator: nextCreator,
         viewsEstimate: nextViews,
+        searchKeywords: nextSearchKeywords,
       });
     } else if (onEditTitle && nextTitle && nextTitle !== item.title) {
       onEditTitle(item, nextTitle);
@@ -343,6 +348,24 @@ export const ThumbnailModal: React.FC<ThumbnailModalProps> = ({
                   placeholder="e.g. 2.5M or 2500000"
                   maxLength={32}
                   className="w-full rounded-[10px] border border-white/20 bg-white/[0.05] px-2.5 py-1.5 text-xs font-medium text-white placeholder:text-white/30 outline-none focus:border-white/40 tabular-nums"
+                />
+              </div>
+
+              <div className="space-y-1">
+                <div className="flex items-center justify-between gap-2">
+                  <label htmlFor="modal-edit-search-keywords" className="block text-[11px] font-medium text-white/50">
+                    Hidden Search Keywords
+                  </label>
+                  <span className="text-[10px] text-white/35">Never shown publicly</span>
+                </div>
+                <textarea
+                  id="modal-edit-search-keywords"
+                  rows={2}
+                  value={draftSearchKeywords}
+                  onChange={(e) => setDraftSearchKeywords(e.target.value)}
+                  placeholder="Describe what is inside this image for search..."
+                  maxLength={2000}
+                  className="w-full rounded-[10px] border border-white/20 bg-white/[0.05] px-2.5 py-1.5 text-xs font-medium text-white placeholder:text-white/30 outline-none focus:border-white/40 resize-none"
                 />
               </div>
 

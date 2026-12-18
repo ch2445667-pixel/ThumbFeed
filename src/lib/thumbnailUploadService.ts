@@ -54,6 +54,7 @@ export const uploadItemSchema = z.object({
   viewsEstimate: z.string().trim().max(40).optional(),
   publishedTime: z.string().trim().max(60).optional(),
   ocrText: z.string().trim().max(2000).optional(),
+  searchKeywords: z.string().trim().max(2000).optional(),
   isFavorite: z.boolean().optional(),
 });
 
@@ -118,7 +119,7 @@ export async function fetchUploadImageBuffer(
   fallbackUrls?: string[]
 ): Promise<Buffer | null> {
   if (imageUrl.startsWith('data:image/')) {
-    const matches = imageUrl.match(/^data:(image\/(?:png|jpeg|jpg|webp|gif));base64,([A-Za-z0-9+/=]+)$/i);
+    const matches = imageUrl.match(/^data:(image\/(?:png|jpeg|jpg|webp|gif|avif));base64,([A-Za-z0-9+/=]+)$/i);
     if (matches && matches[2].length <= maxBytes * 1.4) {
       const buffer = Buffer.from(matches[2], 'base64');
       if (buffer.length > 0 && buffer.length <= maxBytes) {
@@ -465,6 +466,7 @@ export async function processAndUploadThumbnails(
             width: dimensions?.width,
             height: dimensions?.height,
             ocrText: item.ocrText,
+            searchKeywords: item.searchKeywords || undefined,
             viewsEstimate: viewsValue,
             publishedTime: resolvedPublishedTime,
             ytMetaSource: ytDetail?.source,
@@ -492,6 +494,7 @@ export async function processAndUploadThumbnails(
             sourceUrl: record.sourceUrl,
             niche: record.niche,
             tags: record.tags,
+            searchKeywords: record.searchKeywords,
             views: viewsValue,
             viewsEstimate: viewsValue,
             publishedTime: resolvedPublishedTime,

@@ -14,6 +14,7 @@ import {
 import { extractItemFingerprint, deduplicateThumbnailItems } from './thumbnailDedupe';
 import { formatShortViews, formatPublishedExactDate } from './formatViews';
 import { isPlaceholderCreator, isPlaceholderTitle } from './youtubeMetadataCache';
+import { doesThumbnailMatchSearch } from './searchMatch';
 import {
   COLOR_FAMILY_ORDER,
   familyOfHex,
@@ -446,6 +447,7 @@ export interface ExtendedGalleryMetadataPatch {
   tags?: string[];
   styles?: ThumbnailItem['styles'];
   ocrText?: string;
+  searchKeywords?: string;
   breakdownNotes?: string;
   isFavorite?: boolean;
   emotion?: ThumbnailItem['emotion'] | null;
@@ -500,6 +502,10 @@ export async function updateGalleryItemMetadata(
   const cleanStyles = sanitizeStylesList(updates.styles);
   const cleanOcr =
     typeof updates.ocrText === 'string' ? updates.ocrText.trim().slice(0, 2000) : undefined;
+  const cleanSearchKeywords =
+    typeof updates.searchKeywords === 'string'
+      ? updates.searchKeywords.trim().slice(0, 2000)
+      : undefined;
   const cleanNotes =
     typeof updates.breakdownNotes === 'string'
       ? updates.breakdownNotes.trim().slice(0, 4000)
@@ -521,6 +527,7 @@ export async function updateGalleryItemMetadata(
     cleanTags === undefined &&
     cleanStyles === undefined &&
     cleanOcr === undefined &&
+    cleanSearchKeywords === undefined &&
     cleanNotes === undefined &&
     cleanFavorite === undefined &&
     cleanEmotion === undefined
@@ -540,6 +547,7 @@ export async function updateGalleryItemMetadata(
     if (cleanTags !== undefined) nextItem.tags = cleanTags;
     if (cleanStyles !== undefined) nextItem.styles = cleanStyles;
     if (cleanOcr !== undefined) nextItem.ocrText = cleanOcr || undefined;
+    if (cleanSearchKeywords !== undefined) nextItem.searchKeywords = cleanSearchKeywords || undefined;
     if (cleanNotes !== undefined) nextItem.breakdownNotes = cleanNotes || undefined;
     if (cleanFavorite !== undefined) nextItem.isFavorite = cleanFavorite;
     if (cleanEmotion !== undefined) {
@@ -1257,13 +1265,7 @@ function seededShuffle<T>(array: T[], seed: number): T[] {
 }
 
 function matchesSearch(item: ThumbnailItem, needle: string): boolean {
-  return (
-    (item.title || '').toLowerCase().includes(needle) ||
-    (item.creator || '').toLowerCase().includes(needle) ||
-    (item.ocrText || '').toLowerCase().includes(needle) ||
-    (Array.isArray(item.tags) && item.tags.some((t: string) => (t || '').toLowerCase().includes(needle))) ||
-    (item.niche || '').toLowerCase().includes(needle)
-  );
+  return doesThumbnailMatchSearch(item, needle);
 }
 
 /**
@@ -1282,6 +1284,7 @@ function projectGalleryItem(item: ThumbnailItem): ThumbnailItem {
     niche: item.niche,
     styles: item.styles,
     tags: item.tags,
+    searchKeywords: item.searchKeywords,
     width: item.width,
     height: item.height,
     viewsEstimate: item.viewsEstimate,
